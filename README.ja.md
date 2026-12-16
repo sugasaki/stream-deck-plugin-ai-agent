@@ -166,6 +166,34 @@ Claude CodeとCodexを合わせ、エージェント側の最終更新日時が�
 - CLIは `/Applications/Orca.app/Contents/Resources/bin/orca`、`/usr/local/bin/orca`、`/opt/homebrew/bin/orca` の順に探します。プラグインがOrcaを起動することはありません。
 - Orca CLIを3回続けて読めなかった場合は、後述のフックとCodex監視による表示に戻ります。
 
+### オプション: Orcaプラグイン「Stream Deck Bridge」によるプッシュ
+
+このリポジトリには、小さなOrcaプラグイン [`orca-plugin/`](orca-plugin) も含まれています。次の5秒ごとのCLI読み取りを待たずに、Orcaの内部からタスクの状態変化をプッシュします。導入は任意です。導入しなければ、これまでどおり上記の方式で動きます。
+
+| | CLIポーリング（既定） | Stream Deck Bridge（プッシュ） |
+| --- | --- | --- |
+| 変化の伝わり方 | `orca agent list --json` を5秒ごとに読む | Orcaのプラグインイベント `agent.status.changed` を `127.0.0.1:37654/orca/push` へ送る |
+| キーに反映されるまで | 最大で約5秒 | Orcaが変化を記録した時点 |
+| Orca CLIの実行 | 5秒ごと、およびフック受信の直後 | 照合のため1分ごと、および新しいタスクの出現時とブリッジの再接続時。代わりにOrca内で常駐するNode.jsワーカーが1つ動く |
+| 名前の変更、終了・アーカイブの反映 | 約5秒以内 | 約60秒以内（次の照合時） |
+| タスク名、ワークスペース、戻り先 | CLIから | CLIから |
+
+仕組み:
+
+- ブリッジは、Orcaの `trusted-worker` プラグインとして動き、権限は `agent:read` だけです。状態が変わるたびに、paneKey、状態（`working`、`waiting`、`blocked`、`done`）、時刻だけを送ります。会話本文、プロンプト、ツールの入出力、タイトル、パスは送りません。30秒ごとに生存通知も送ります。
+- Stream Deckプラグインは、直前に読んだCLIの一覧に、プッシュされた状態を重ねてすぐにキーへ反映します。タスク名と並び順は、引き続きCLIの一覧に従います。
+- 生存通知が届いている間は、5秒ごとのCLIポーリングを1分ごとに減らし、フック受信時のCLI読み取りもしません。75秒届かなければ（Orcaを終了した、ブリッジを無効にした、など）、自動で5秒ごとのポーリングに戻ります。
+- 受信側は、`Origin` ヘッダの無い `application/json` のリクエストだけを受け付けます。ブラウザ上のWebページからは送れません。
+- Orcaのステータスバーに `Stream Deck` という項目が表示されます。Stream Deckプラグインに届いている間は緑、届かないときは黄色になります。
+
+導入方法（Orca 1.4.300以降。Orcaの設定 → Plugins でプラグインを有効にしておく）:
+
+```sh
+/Applications/Orca.app/Contents/Resources/bin/orca plugin install ./orca-plugin
+```
+
+初回の実行では何もインストールされません。`approval_required` で止まり、付与される権限（別のNode.jsプロセスで独自のコードを動かすこと、エージェントの状態を読むこと）と、`--approve <fingerprint>` を付けて再実行するコマンドが表示されます。内容を確認してから、そのコマンドをご自身で実行してください。導入前に内容を確認するには `orca plugin inspect ./orca-plugin` を実行します。プラグインのファイルを更新した後は `approval_stale` となり、再度の承認が必要です。使うのをやめるときはOrcaで無効化またはアンインストールしてください。Stream Deckプラグインは約75秒以内にCLIポーリングへ戻ります。
+
 ## タスクキーを押したとき
 
 タスクキーを短押しすると、完了の強調表示を通常の `確認待ち` に戻し、そのセッションを開いている可能性が最も高いアプリを前面にします。タスクは一覧に残ります。`確認待ち` のキーを0.8秒以上長押しすると、その返信を完了扱いにしてタスク一覧から外します。作業中のタスクを長押ししても一覧から外しません。
@@ -203,6 +231,7 @@ Claudeの取得は[CodexBar](https://github.com/steipete/CodexBar)の方式を�
 - Claude Codeのライフサイクルフックは、ローカルHTTPサーバー `127.0.0.1:37654` へイベントを送信します。
 - Codexはローカルのタスク記録から開始・完了を監視し、ユーザーフックで許可要求を補完します。
 - Orcaで動くタスクは、このMac上のOrca CLI（`orca agent list --json`）から読み取ります。
+- 任意のOrcaプラグイン「Stream Deck Bridge」を有効にしている場合は、Orcaが状態変化を `127.0.0.1:37654/orca/push` へ送ります。
 - 受信したイベントから、表示に必要なエージェント、状態、短縮したセッション名、時刻だけを保持します。
 
 ### ローカル保存
@@ -229,6 +258,7 @@ Remote Controlを使っていない場合やネットワークに接続できな
 
 - 会話本文、プロンプト全文、ファイル内容、ツールの入出力は保存しません。
 - Orcaのエージェント一覧には最新の応答本文が含まれますが、読み取り時に捨て、保存もログ出力もしません。
+- Orcaプラグイン「Stream Deck Bridge」がlocalhostへ送るのは、paneKey、状態、時刻だけです。会話本文、プロンプト、タイトル、パスは送りません。
 - セッション名は最大80文字へ短縮し、表示用に最大3行へ分割します。
 - 利用率取得では既存のClaude Code/Codexログインを読みますが、トークンを独自ファイルへ保存しません。
 - 認証トークン、Cookie、APIレスポンス本文をログへ出しません。
@@ -330,6 +360,8 @@ npm run pack
 | `src/claude-remote-title.ts` | Claude Remote Control名の解決 |
 | `src/session-app.ts` | タスクから起動元アプリを特定 |
 | `src/orca.ts` | Orcaのタスク一覧の取得、状態の対応付け、前面表示 |
+| `src/orca-push.ts` | Orcaプラグイン「Stream Deck Bridge」からのプッシュの反映 |
+| `orca-plugin/` | 任意のOrcaプラグイン「Stream Deck Bridge」 |
 | `src/usage.ts` | Claude/Codex利用率の取得・キャッシュ・バックオフ |
 | `src/server.ts` | localhostのフック受信サーバー |
 

@@ -166,6 +166,34 @@ When [Orca](https://github.com/stablyai/orca) is running, the plugin reads `orca
 - The plugin looks for the CLI at `/Applications/Orca.app/Contents/Resources/bin/orca`, `/usr/local/bin/orca`, and `/opt/homebrew/bin/orca`. It never launches Orca by itself.
 - If the Orca CLI cannot be read three times in a row, the plugin falls back to the hook and Codex task monitoring described below.
 
+### Optional: push updates with the Stream Deck Bridge Orca plugin
+
+The repository also contains a small Orca plugin in [`orca-plugin/`](orca-plugin) that pushes task status changes from inside Orca instead of waiting for the next five-second CLI read. It is optional. Without it, the plugin keeps working exactly as described above.
+
+| | CLI polling (default) | Stream Deck Bridge (push) |
+| --- | --- | --- |
+| How a change arrives | `orca agent list --json` every 5 s | Orca's `agent.status.changed` plugin event, posted to `127.0.0.1:37654/orca/push` |
+| Delay until the key changes | Up to about 5 s | The moment Orca records the change |
+| Orca CLI runs | Every 5 s, plus after each hook event | Once a minute to reconcile, plus when a new task appears or the bridge reconnects. A resident Node.js worker runs inside Orca instead |
+| Renamed, finished, or archived tasks | Within about 5 s | Within about 60 s (at the next reconcile) |
+| Task names, workspace, and jump target | From the CLI | From the CLI |
+
+How it works:
+
+- The bridge runs as an Orca `trusted-worker` plugin with only the `agent:read` capability. For each status change, it sends just the pane key, the state (`working`, `waiting`, `blocked`, or `done`), and the time. It sends no conversation text, prompts, tool input or output, titles, or paths. It also sends a heartbeat every 30 seconds.
+- The Stream Deck plugin applies a pushed state on top of the last CLI list, so the key changes immediately. Task names and ordering still come from the CLI.
+- While heartbeats keep arriving, the five-second CLI polling slows to once a minute, and hook events no longer trigger a CLI read. If no heartbeat arrives for 75 seconds (for example, Orca quit or the bridge was disabled), five-second polling resumes automatically.
+- The receiver accepts only `application/json` requests without an `Origin` header, so a web page in a browser cannot post to it.
+- A status bar item named `Stream Deck` in Orca turns green while the Stream Deck plugin is reachable and yellow when it is not.
+
+Install it (requires Orca 1.4.300 or later, with plugins turned on in Orca Settings → Plugins):
+
+```sh
+/Applications/Orca.app/Contents/Resources/bin/orca plugin install ./orca-plugin
+```
+
+The first run installs nothing. It stops with `approval_required`, lists what the plugin would be granted (it runs its own code in a separate Node.js process, and it can read agent status), and prints the exact command to re-run with `--approve <fingerprint>`. Review the list, then run that command yourself. To check what it asks for before installing, run `orca plugin inspect ./orca-plugin`. After you update the plugin files, Orca reports `approval_stale` and asks you to approve again. To stop using it, disable or uninstall it in Orca. The Stream Deck plugin then returns to CLI polling within about 75 seconds.
+
 ## What happens when you press a task key
 
 A short press on a task key returns the prominent completion alert to the normal `確認待ち` display, keeps the task in the list, and brings the app most likely to contain that session to the foreground. Holding a `確認待ち` task key for at least 0.8 seconds marks that response complete and removes it from the task list. Long-pressing a working task does not remove it.
@@ -203,6 +231,7 @@ Typical values are shown as `42% / 5h` for Claude and `38% / w` for Codex. The k
 - Claude Code lifecycle hooks send events to the local HTTP server at `127.0.0.1:37654`.
 - Codex start and completion states are read from local task records, while the user hook supplements permission requests.
 - Tasks running in Orca are read from the Orca CLI (`orca agent list --json`) on this Mac.
+- When the optional Stream Deck Bridge Orca plugin is enabled, Orca also pushes status changes to `127.0.0.1:37654/orca/push`.
 - The plugin keeps only the agent, state, shortened session name, and timestamps required for the display.
 
 ### Local storage
@@ -229,6 +258,7 @@ Local session names and status monitoring continue to work when Remote Control i
 
 - The plugin does not store conversation bodies, full prompts, file contents, or tool input and output.
 - The Orca agent list includes the latest assistant message. The plugin discards it while parsing and never stores or logs it.
+- The Stream Deck Bridge Orca plugin sends only a pane key, a state, and a timestamp to localhost. It never sends conversation text, prompts, titles, or paths.
 - Session names are limited to 80 characters and split into at most three display lines.
 - Usage providers read the existing Claude Code and Codex login, but the plugin does not save tokens in its own files.
 - Authentication tokens, cookies, and API response bodies are never written to logs.
@@ -330,6 +360,8 @@ Key implementation files:
 | `src/claude-remote-title.ts` | Claude Remote Control title resolution |
 | `src/session-app.ts` | Originating app detection and fallback |
 | `src/orca.ts` | Orca task list, state mapping, and focusing |
+| `src/orca-push.ts` | Status pushed by the Stream Deck Bridge Orca plugin |
+| `orca-plugin/` | Optional Stream Deck Bridge Orca plugin |
 | `src/usage.ts` | Claude/Codex usage retrieval, caching, and backoff |
 | `src/server.ts` | Localhost hook receiver |
 

@@ -1,0 +1,31 @@
+{
+  "manifestVersion": 2,
+  "id": "stream-deck-bridge",
+  "name": "Stream Deck Bridge",
+  "version": "0.1.0",
+  "description": "Pushes Claude Code and Codex task status changes to the Stream Deck plugin on 127.0.0.1:37654. Sends no conversation text.",
+  "engines": {
+    "orca": ">=1.4.300"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "capabilities": [
+    { "kind": "agent:read" }
+  ],
+  "contributes": {
+    "events": [
+      { "on": "agent.status.changed" }
+    ],
+    "statusBarItems": [
+      {
+        "id": "stream-deck-bridge",
+        "text": "Stream Deck",
+        "icon": "plug",
+        "tone": "neutral",
+        "tooltip": "Stream Deck Bridge: waiting for the Stream Deck plugin",
+        "alignment": "right"
+      }
+    ]
+  }
+}

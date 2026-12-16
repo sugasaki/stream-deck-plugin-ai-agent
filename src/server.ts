@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
+import { parseOrcaPushMessage, type OrcaPushMessage } from "./orca-push";
 import { DISPLAY_SESSION_COUNT, type AgentKind, type HookOrigin, StatusStore, type HookPayload } from "./status";
 
 const MAX_BODY_BYTES = 256 * 1024;
@@ -41,7 +42,8 @@ export class HookServer {
     private readonly store: StatusStore,
     private readonly port: number,
     private readonly onChange: () => void,
-    private readonly onHook?: (payload: HookPayload, source: AgentKind | undefined) => void
+    private readonly onHook?: (payload: HookPayload, source: AgentKind | undefined) => void,
+    private readonly onOrcaPush?: (message: OrcaPushMessage) => void
   ) {
     this.#server = createServer((request, response) => this.#handle(request, response));
   }
@@ -77,6 +79,10 @@ export class HookServer {
       writeJson(response, 200, { ok: true, status: this.store.snapshot(), sessions });
       return;
     }
+    if (request.url === "/orca/push") {
+      this.#handleOrcaPush(request, response);
+      return;
+    }
     const source: AgentKind | undefined =
       request.url === "/hook/claude" ? "claude" : request.url === "/hook/codex" ? "codex" : undefined;
     if (request.method !== "POST" || (request.url !== "/hook" && !source)) {
@@ -84,6 +90,43 @@ export class HookServer {
       return;
     }
 
+    this.#readJson(request, response, (body) => {
+      const payload = body as HookPayload;
+      const changed = this.store.applyHook(payload, Date.now(), source, hookOrigin(request));
+      writeJson(response, 200, {});
+      if (changed) this.onChange();
+      this.onHook?.(payload, source);
+    });
+  }
+
+  /**
+   * Orca用ブリッジプラグインからの状態通知。
+   * ブラウザからの送信(Originヘッダ付き)は受け付けない。JSON以外のContent-Typeも拒否し、
+   * ブラウザが事前確認なしに送れる形式で届かないようにする。
+   */
+  #handleOrcaPush(request: IncomingMessage, response: ServerResponse): void {
+    if (request.method !== "POST") {
+      writeJson(response, 404, { error: "not_found" });
+      return;
+    }
+    const contentType = request.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
+    if (request.headers.origin !== undefined || contentType !== "application/json") {
+      writeJson(response, 403, { error: "forbidden" });
+      request.resume();
+      return;
+    }
+    this.#readJson(request, response, (body) => {
+      const message = parseOrcaPushMessage(body);
+      if (!message) {
+        writeJson(response, 400, { error: "invalid_message" });
+        return;
+      }
+      writeJson(response, 200, {});
+      this.onOrcaPush?.(message);
+    });
+  }
+
+  #readJson(request: IncomingMessage, response: ServerResponse, onBody: (body: unknown) => void): void {
     let size = 0;
     const chunks: Buffer[] = [];
     request.on("data", (chunk: Buffer) => {
@@ -97,14 +140,18 @@ export class HookServer {
     });
     request.on("end", () => {
       if (response.writableEnded) return;
+      let body: unknown;
       try {
-        const payload = JSON.parse(Buffer.concat(chunks).toString("utf8")) as HookPayload;
-        const changed = this.store.applyHook(payload, Date.now(), source, hookOrigin(request));
-        writeJson(response, 200, {});
-        if (changed) this.onChange();
-        this.onHook?.(payload, source);
+        body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
       } catch {
         writeJson(response, 400, { error: "invalid_json" });
+        return;
+      }
+      try {
+        onBody(body);
+      } catch {
+        // 従来どおり、受け付けられない本文は400で返してサーバーを落とさない。
+        if (!response.writableEnded) writeJson(response, 400, { error: "invalid_json" });
       }
     });
     request.on("error", () => {

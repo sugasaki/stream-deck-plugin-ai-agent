@@ -176,6 +176,11 @@ export interface OrcaAgentMonitorOptions {
   intervalMs?: number;
   failureThreshold?: number;
   runCommand?: OrcaCommandRunner;
+  /**
+   * 定期ポーリングの最短間隔。プッシュ(Stream Deck Bridge)が使える間は長くして、
+   * CLIの起動回数を減らす。`pollSoon` には効かない。
+   */
+  scheduledIntervalMs?: (now: number) => number;
 }
 
 /**
@@ -186,6 +191,8 @@ export class OrcaAgentMonitor {
   readonly #intervalMs: number;
   readonly #failureThreshold: number;
   readonly #runCommand: OrcaCommandRunner;
+  readonly #scheduledIntervalMs: (now: number) => number;
+  #lastPollAt = Number.NEGATIVE_INFINITY;
   #failures = 0;
   #available = false;
   #timer?: NodeJS.Timeout;
@@ -200,11 +207,12 @@ export class OrcaAgentMonitor {
     this.#intervalMs = options.intervalMs ?? 5_000;
     this.#failureThreshold = options.failureThreshold ?? 3;
     this.#runCommand = options.runCommand ?? createOrcaCommandRunner();
+    this.#scheduledIntervalMs = options.scheduledIntervalMs ?? (() => 0);
   }
 
   start(): void {
     void this.poll();
-    this.#timer = setInterval(() => void this.poll(), this.#intervalMs);
+    this.#timer = setInterval(() => void this.pollScheduled(), this.#intervalMs);
     this.#timer.unref();
   }
 
@@ -225,9 +233,16 @@ export class OrcaAgentMonitor {
     this.#soonTimer.unref();
   }
 
+  /** タイマーからの呼び出し。最短間隔に満たなければ読まない。 */
+  async pollScheduled(now = Date.now()): Promise<void> {
+    if (now - this.#lastPollAt < this.#scheduledIntervalMs(now)) return;
+    await this.poll(now);
+  }
+
   async poll(now = Date.now()): Promise<void> {
     if (this.#polling) return;
     this.#polling = true;
+    this.#lastPollAt = now;
     try {
       const agents = parseOrcaAgents(await this.#runCommand(["agent", "list"]), now);
       this.#failures = 0;
