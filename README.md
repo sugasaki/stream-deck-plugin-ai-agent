@@ -114,6 +114,26 @@ Page 2 continues the same update-time order with eight more tasks:
 
 The legacy `AI Agent Status` action remains for compatibility but is hidden from the list of new actions. You can remove it if it is still assigned to a key.
 
+### Alternative layout: attention queue
+
+Instead of the update-time list, you can lay out a page that shows **only the next task to handle**, large, across four keys. The list reorders itself every few seconds while many tasks are working; the queue does not, because working tasks never move it. Use it on its own page or profile; both layouts can be installed at once.
+
+| Position | Action shown in Stream Deck | Purpose |
+| --- | --- | --- |
+| Top 1 | `キュー: 次の1件（左上）` | Top-left quarter of the next-task tile |
+| Top 2 | `キュー: 次の1件（右上）` | Top-right quarter |
+| Top 3 | `キュー: 次へ（後回し）` | Sends the next task to the back of the queue; shows how many are waiting |
+| Top 4 | `キュー: その次` | The task after the next one |
+| Bottom 1 | `キュー: 次の1件（左下）` | Bottom-left quarter |
+| Bottom 2 | `キュー: 次の1件（右下）` | Bottom-right quarter |
+| Bottom 3 | `キュー: 作業中` | Number of working tasks and the most recently updated one |
+| Bottom 4 | `Claude 5時間 + Codex 週間使用率` | Combined usage display |
+
+- The tile shows why the agent is waiting (`許可待ち` permission, `入力待ち` input, `返信完了` reply finished), the agent, the task name, and how long it has been waiting. Agents that are blocked on permission or input get a thick red frame.
+- Order: tasks blocked on permission or input first, longest-waiting first; then finished replies, newest first. A skipped task goes to the back and returns to its place when it changes again.
+- Short press on any of the four tile keys (or on `その次`) brings the task's app to the front, as a task key does. Hold for 0.8 seconds or longer to mark it as checked; the next task takes its place.
+- Text is split at the gap between keys, so no character is cut by the bezel.
+
 ## Status meanings
 
 | Display | Meaning |
@@ -355,6 +375,8 @@ Key implementation files:
 | --- | --- |
 | `src/status.ts` | Session state, sorting, and restoration |
 | `src/render.ts` | Summary and task key SVG rendering |
+| `src/attention-queue.ts` | Attention queue ordering and skipping |
+| `src/queue-action.ts` / `src/queue-render.ts` | Attention queue keys and their SVG |
 | `src/codex-task-monitor.ts` | Local Codex task monitoring |
 | `src/claude-task-name.ts` | Local Claude session title resolution |
 | `src/claude-remote-title.ts` | Claude Remote Control title resolution |

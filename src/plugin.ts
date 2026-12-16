@@ -12,6 +12,7 @@ import {
   orcaSessionFromAgent
 } from "./orca";
 import { ORCA_PUSH_RECONCILE_MS, OrcaPushOverlay } from "./orca-push";
+import { createQueueActions, QueueContext, refreshQueueActions } from "./queue-action";
 import { HookServer } from "./server";
 import { SessionAppActivator } from "./session-app";
 import { StatusStore } from "./status";
@@ -102,7 +103,7 @@ const refreshClaudeTaskName = async (sessionId: string, transcriptPath?: string)
       : transcriptResult.value;
     if (!taskName || !store.updateSessionTask(`claude:${sessionId}`, taskName)) return;
     saveState();
-    await Promise.all(statusActions.map((statusAction) => statusAction.refresh()));
+    await refreshKeys();
   } catch (error: unknown) {
     streamDeck.logger.error(`Could not read Claude task name: ${String(error)}`);
   }
@@ -115,14 +116,14 @@ const refreshClaudeOrcaOrigin = async (sessionId: string): Promise<void> => {
     const origin = await claudeOrcaOrigins.resolve(sessionId);
     if (!origin || !store.setSessionOrigin(key, origin)) return;
     saveState();
-    await Promise.all(statusActions.map((statusAction) => statusAction.refresh()));
+    await refreshKeys();
   } catch (error: unknown) {
     streamDeck.logger.debug(`Could not read the Orca origin of a Claude session: ${String(error)}`);
   }
 };
 const hookServer = new HookServer(store, HOOK_PORT, () => {
   saveState();
-  void Promise.all(statusActions.map((statusAction) => statusAction.refresh())).catch((error: unknown) =>
+  void refreshKeys().catch((error: unknown) =>
     streamDeck.logger.error(String(error))
   );
 }, (payload, source) => {
@@ -147,7 +148,7 @@ const codexTaskMonitor = new CodexTaskMonitor(
   (sessions) => {
     if (!store.syncAgentSessions("codex", sessions)) return;
     saveState();
-    void Promise.all(statusActions.map((statusAction) => statusAction.refresh())).catch((error: unknown) =>
+    void refreshKeys().catch((error: unknown) =>
       streamDeck.logger.error(String(error))
     );
   },
@@ -157,7 +158,7 @@ const codexTaskMonitor = new CodexTaskMonitor(
 const syncOrcaSessions = (): void => {
   if (!store.syncOrcaSessions(orcaPush.agents()?.map(orcaSessionFromAgent))) return;
   saveState();
-  void Promise.all(statusActions.map((statusAction) => statusAction.refresh())).catch((error: unknown) =>
+  void refreshKeys().catch((error: unknown) =>
     streamDeck.logger.error(String(error))
   );
 };
@@ -174,7 +175,23 @@ const orcaAgentMonitor = new OrcaAgentMonitor(
   }
 );
 
+/** 一覧型と確認待ちキュー型のキーを、同じ時点の状態で描き直す。 */
+function refreshKeys(): Promise<unknown> {
+  return Promise.all([
+    ...statusActions.map((statusAction) => statusAction.refresh()),
+    refreshQueueActions(queueContext, queueActions)
+  ]);
+}
+
+// 確認待ちキュー型のキー。一覧型(statusActions)とは別のアクションで、プロファイルでどちらかを選ぶ。
+const queueContext = new QueueContext(store, sessionAppActivator, () => {
+  saveState();
+  void refreshKeys().catch((error: unknown) => streamDeck.logger.error(String(error)));
+});
+const queueActions = createQueueActions(queueContext);
+
 for (const statusAction of statusActions) streamDeck.actions.registerAction(statusAction);
+for (const queueAction of queueActions) streamDeck.actions.registerAction(queueAction);
 streamDeck.actions.registerAction(usageAction);
 streamDeck.connect();
 codexTaskMonitor.start();
@@ -202,7 +219,7 @@ hookServer
   .catch((error: unknown) => streamDeck.logger.error(`Could not start hook server: ${String(error)}`));
 
 const refreshTimer = setInterval(() => {
-  void Promise.all(statusActions.map((statusAction) => statusAction.refresh())).catch((error: unknown) =>
+  void refreshKeys().catch((error: unknown) =>
     streamDeck.logger.error(String(error))
   );
 }, 200);

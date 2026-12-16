@@ -575,6 +575,12 @@ export class StatusStore {
     };
   }
 
+  /** 表示対象のうち、作業中・確認待ち・エラーのタスク(更新の新しい順)。確認待ちキューが使う。 */
+  activeSessions(now = Date.now()): SessionStatus[] {
+    this.#expire(now);
+    return this.#ordered();
+  }
+
   #select(now: number, agent?: AgentKind): SessionStatus | undefined {
     this.#expire(now);
     return this.#ordered(agent)[0];
