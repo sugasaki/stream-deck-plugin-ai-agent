@@ -59,6 +59,7 @@ macOS上のClaude CodeとCodexのタスクをStream Deck Neoへ表示し、ユ�
 - `src/claude-task-name.ts`: Claudeローカルタイトルの解決
 - `src/claude-remote-title.ts`: Claude Remote Controlタイトルの解決
 - `src/session-app.ts`: 起動元アプリの検出とフォールバック
+- `src/orca.ts`: Orca CLIによるタスク一覧の取得、状態の対応付け、Orcaへの前面表示
 - `src/usage.ts`: 利用率、キャッシュ、認証、バックオフ
 - `src/usage-render.ts`: 統合利用率キーのSVG
 - `src/server.ts`: `127.0.0.1:37654` のフック受信

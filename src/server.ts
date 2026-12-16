@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
-import { DISPLAY_SESSION_COUNT, type AgentKind, StatusStore, type HookPayload } from "./status";
+import { DISPLAY_SESSION_COUNT, type AgentKind, type HookOrigin, StatusStore, type HookPayload } from "./status";
 
 const MAX_BODY_BYTES = 256 * 1024;
 
@@ -13,6 +13,25 @@ function writeJson(response: ServerResponse, status: number, value: unknown): vo
     "Content-Type": "application/json; charset=utf-8"
   });
   response.end(body);
+}
+
+const ORCA_ID_PATTERN = /^[A-Za-z0-9:_-]{1,240}$/;
+
+function orcaHeader(request: IncomingMessage, name: string): string | undefined {
+  const value = request.headers[name];
+  const text = Array.isArray(value) ? value[0] : value;
+  const trimmed = text?.trim();
+  return trimmed && ORCA_ID_PATTERN.test(trimmed) ? trimmed : undefined;
+}
+
+/** Orca内で動くエージェントのフックが付けるセッション識別子を読む。 */
+export function hookOrigin(request: IncomingMessage): HookOrigin {
+  const origin: HookOrigin = {};
+  const orcaSessionId = orcaHeader(request, "x-orca-session-id");
+  const orcaPaneKey = orcaHeader(request, "x-orca-pane-key");
+  if (orcaSessionId) origin.orcaSessionId = orcaSessionId;
+  if (orcaPaneKey) origin.orcaPaneKey = orcaPaneKey;
+  return origin;
 }
 
 export class HookServer {
@@ -80,7 +99,7 @@ export class HookServer {
       if (response.writableEnded) return;
       try {
         const payload = JSON.parse(Buffer.concat(chunks).toString("utf8")) as HookPayload;
-        const changed = this.store.applyHook(payload, Date.now(), source);
+        const changed = this.store.applyHook(payload, Date.now(), source, hookOrigin(request));
         writeJson(response, 200, {});
         if (changed) this.onChange();
         this.onHook?.(payload, source);

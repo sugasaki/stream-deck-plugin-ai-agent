@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 
+import { ORCA_BUNDLE_ID, ORCA_SESSION_PREFIX } from "./orca";
 import type { SessionStatus } from "./status";
 
 const execFileAsync = promisify(execFile);
@@ -30,6 +31,8 @@ export interface SessionAppActivatorOptions {
   readProcess?: (pid: number) => Promise<ProcessInfo | undefined>;
   readClaudeSessionRecords?: () => Promise<ClaudeSessionRecord[]>;
   openTarget?: (target: SessionLaunchTarget) => Promise<void>;
+  /** Orca上のタスクを前面に出す。未指定ならOrcaアプリを前面にするだけ。 */
+  focusOrcaSession?: (session: SessionStatus, openApp: () => Promise<void>) => Promise<void>;
   onError?: (error: unknown) => void;
 }
 
@@ -57,6 +60,7 @@ function finalAppFallback(agent: SessionStatus["agent"]): SessionLaunchTarget {
 export function codexLaunchTarget(sessionId: string, originator?: string): SessionLaunchTarget {
   const threadId = sessionId.replace(/^codex:/, "");
   const source = originator?.trim().toLowerCase() ?? "";
+  if (source.startsWith("orca")) return { kind: "bundle", value: ORCA_BUNDLE_ID };
   if (source === "zed") return { kind: "bundle", value: "dev.zed.Zed" };
   if (source === "vscode" || source.includes("visual studio code")) {
     return { kind: "bundle", value: "com.microsoft.VSCode" };
@@ -155,6 +159,7 @@ export class SessionAppActivator {
   readonly #readProcess: (pid: number) => Promise<ProcessInfo | undefined>;
   readonly #readClaudeSessionRecords: () => Promise<ClaudeSessionRecord[]>;
   readonly #openTarget: (target: SessionLaunchTarget) => Promise<void>;
+  readonly #focusOrcaSession: (session: SessionStatus, openApp: () => Promise<void>) => Promise<void>;
   readonly #onError?: (error: unknown) => void;
 
   constructor(options: SessionAppActivatorOptions = {}) {
@@ -166,10 +171,12 @@ export class SessionAppActivator {
     this.#readClaudeSessionRecords = options.readClaudeSessionRecords ??
       (() => defaultReadClaudeSessionRecords(sessionsRoot));
     this.#openTarget = options.openTarget ?? defaultOpenTarget;
+    this.#focusOrcaSession = options.focusOrcaSession ?? ((_session, openApp) => openApp());
     this.#onError = options.onError;
   }
 
   async activate(session: SessionStatus): Promise<boolean> {
+    if (session.sessionId.startsWith(ORCA_SESSION_PREFIX)) return this.#activateOrca(session);
     const rawSessionId = session.sessionId.replace(/^(?:claude|codex):/, "");
     if (!validSessionId(rawSessionId)) return false;
     const fallback = fallbackTarget(session.agent, rawSessionId);
@@ -190,6 +197,23 @@ export class SessionAppActivator {
       }
     }
     return false;
+  }
+
+  async #activateOrca(session: SessionStatus): Promise<boolean> {
+    const openApp = () => this.#openTarget({ kind: "bundle", value: ORCA_BUNDLE_ID });
+    try {
+      await this.#focusOrcaSession(session, openApp);
+      return true;
+    } catch (error: unknown) {
+      this.#onError?.(error);
+    }
+    try {
+      await openApp();
+      return true;
+    } catch (error: unknown) {
+      this.#onError?.(error);
+      return false;
+    }
   }
 
   async #claudeTarget(sessionId: string): Promise<SessionLaunchTarget | undefined> {

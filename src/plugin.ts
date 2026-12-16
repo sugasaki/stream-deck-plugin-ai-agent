@@ -4,6 +4,12 @@ import { ClaudeRemoteTitleResolver } from "./claude-remote-title";
 import { ClaudeTaskNameResolver } from "./claude-task-name";
 import { CodexTaskMonitor } from "./codex-task-monitor";
 import { StatePersistence } from "./persistence";
+import {
+  createOrcaCommandRunner,
+  focusOrcaSession,
+  OrcaAgentMonitor,
+  orcaSessionFromAgent
+} from "./orca";
 import { HookServer } from "./server";
 import { SessionAppActivator } from "./session-app";
 import { StatusStore } from "./status";
@@ -38,7 +44,12 @@ const usageProvider = new CombinedUsageProvider({
     streamDeck.logger.error(`Could not read ${provider} usage: ${String(error)}`)
 });
 const usageAction = new CombinedUsageAction(usageProvider);
+const orcaCommand = createOrcaCommandRunner();
 const sessionAppActivator = new SessionAppActivator({
+  focusOrcaSession: (session, openApp) =>
+    focusOrcaSession(session, orcaCommand, openApp, (error) =>
+      streamDeck.logger.debug(`Could not focus the Orca task precisely: ${String(error)}`)
+    ),
   onError: (error) => streamDeck.logger.error(`Could not activate session app: ${String(error)}`)
 });
 const saveState = () => {
@@ -115,10 +126,23 @@ const codexTaskMonitor = new CodexTaskMonitor(
   (error) => streamDeck.logger.error(`Could not read Codex task state: ${String(error)}`)
 );
 
+const orcaAgentMonitor = new OrcaAgentMonitor(
+  (agents) => {
+    if (!store.syncOrcaSessions(agents?.map(orcaSessionFromAgent))) return;
+    saveState();
+    void Promise.all(statusActions.map((statusAction) => statusAction.refresh())).catch((error: unknown) =>
+      streamDeck.logger.error(String(error))
+    );
+  },
+  (error) => streamDeck.logger.info(`Orca task list is unavailable; using hooks only: ${String(error)}`),
+  { runCommand: orcaCommand }
+);
+
 for (const statusAction of statusActions) streamDeck.actions.registerAction(statusAction);
 streamDeck.actions.registerAction(usageAction);
 streamDeck.connect();
 codexTaskMonitor.start();
+orcaAgentMonitor.start();
 for (const session of store.export()) {
   if (session.agent === "claude" && session.sessionId.startsWith("claude:")) {
     void refreshClaudeTaskName(session.sessionId.slice("claude:".length));

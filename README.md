@@ -25,6 +25,7 @@ After you send an instruction and switch to another task, the plugin tells you w
 - Flashes the entire key between high-visibility red and yellow for 10 seconds after a response completes, then shows the elapsed update time on a static red completion display until you physically press the corresponding task or summary key
 - Animates a large working indicator at five frames per second
 - Brings the app that started a task to the foreground when its key is pressed
+- Reads Claude Code and Codex tasks running in [Orca](https://github.com/stablyai/orca) directly from Orca, and returns to Orca when their keys are pressed
 - Removes a task waiting for confirmation when its key is held for at least 0.8 seconds
 - Combines Claude five-hour usage and Codex weekly usage on one key
 - Restores recent task state after Stream Deck restarts
@@ -78,6 +79,8 @@ npm run codex-hooks:install
 - If another process changes the file between reading and writing, the installer stops instead of overwriting the newer file.
 
 In Codex, open `/hooks` and trust the newly installed user hook. This lets permission requests appear immediately.
+
+If you installed the hooks with an earlier version, run both commands again. The updated hooks also send Orca's session identifiers (`ORCA_AGENT_SESSION_ID` and `ORCA_PANE_KEY`, when present) so that a task running in Orca is not shown twice.
 
 ### 3. Arrange the keys
 
@@ -147,6 +150,22 @@ The plugin looks for a usable name in this order:
 
 Generic text such as `OK` or `Continue`, local commands, and image notifications are excluded from title candidates. Remote Control title changes normally appear within about 15 seconds.
 
+## Orca integration
+
+When [Orca](https://github.com/stablyai/orca) is running, the plugin reads `orca agent list --json` through the Orca CLI every two seconds and treats Orca as the source of truth for Claude Code and Codex tasks running in it. Other agents in Orca are not shown.
+
+| Orca state | Display |
+| --- | --- |
+| `working` | `作業中` (Working) |
+| `waiting` | `確認待ち` (input) |
+| `blocked` | `確認待ち` (permission) |
+| `done` | `確認待ち` (completion) until you press or long-press the key |
+
+- A Claude Code hook event that carries Orca's session identifier, and a Codex task whose origin is Orca, are merged into the Orca task instead of being shown twice.
+- When Orca's chat title is only the workspace name, the plugin uses the Claude session name resolved from the hook instead.
+- The plugin looks for the CLI at `/Applications/Orca.app/Contents/Resources/bin/orca`, `/usr/local/bin/orca`, and `/opt/homebrew/bin/orca`. It never launches Orca by itself.
+- If the Orca CLI cannot be read three times in a row, the plugin falls back to the hook and Codex task monitoring described below.
+
 ## What happens when you press a task key
 
 A short press on a task key returns the prominent completion alert to the normal `確認待ち` display, keeps the task in the list, and brings the app most likely to contain that session to the foreground. Holding a `確認待ち` task key for at least 0.8 seconds marks that response complete and removes it from the task list. Long-pressing a working task does not remove it.
@@ -154,6 +173,7 @@ A short press on a task key returns the prominent completion alert to the normal
 - Claude Code: walks up the session PID's parent processes to identify the actual `.app`, such as Ghostty or Terminal
 - Codex: uses the recorded origin application and can open supported apps such as Zed, Visual Studio Code, or Chrome
 - Codex desktop: opens the exact ChatGPT task through `codex://threads/<task-id>`
+- Orca: switches to the terminal tab of a terminal agent, or focuses the Orca window showing the chat's workspace, and then brings Orca to the foreground. Orca does not offer a CLI command or URL that opens a specific chat, so for chats in folder workspaces the plugin can only bring Orca forward.
 - Fallback: opens the Claude app for Claude sessions or the ChatGPT app for Codex sessions
 
 Pressing the Claude or Codex summary key once returns that agent's prominent completion alerts to the normal display. The unified summary key applies to both agents. Tasks stay in the list and remain in the normal `確認待ち` state. Pressing the usage key redraws it immediately.
@@ -182,6 +202,7 @@ Typical values are shown as `42% / 5h` for Claude and `38% / w` for Codex. The k
 
 - Claude Code lifecycle hooks send events to the local HTTP server at `127.0.0.1:37654`.
 - Codex start and completion states are read from local task records, while the user hook supplements permission requests.
+- Tasks running in Orca are read from the Orca CLI (`orca agent list --json`) on this Mac.
 - The plugin keeps only the agent, state, shortened session name, and timestamps required for the display.
 
 ### Local storage
@@ -207,6 +228,7 @@ Local session names and status monitoring continue to work when Remote Control i
 ## Privacy and credentials
 
 - The plugin does not store conversation bodies, full prompts, file contents, or tool input and output.
+- The Orca agent list includes the latest assistant message. The plugin discards it while parsing and never stores or logs it.
 - Session names are limited to 80 characters and split into at most three display lines.
 - Usage providers read the existing Claude Code and Codex login, but the plugin does not save tokens in its own files.
 - Authentication tokens, cookies, and API response bodies are never written to logs.
@@ -247,7 +269,7 @@ If the response begins with `{"ok":true,...}`, the plugin is running. Also check
 
 ### A task key opens the wrong app
 
-If the originating app cannot be identified, the plugin opens Claude or ChatGPT. It cannot identify an individual window when the session is not running as a child process of a terminal or editor.
+If the originating app cannot be identified, the plugin opens Claude or ChatGPT. For an Orca chat, the plugin brings Orca forward but cannot open the specific chat tab. It cannot identify an individual window when the session is not running as a child process of a terminal or editor.
 
 ## Updating
 
@@ -307,6 +329,7 @@ Key implementation files:
 | `src/claude-task-name.ts` | Local Claude session title resolution |
 | `src/claude-remote-title.ts` | Claude Remote Control title resolution |
 | `src/session-app.ts` | Originating app detection and fallback |
+| `src/orca.ts` | Orca task list, state mapping, and focusing |
 | `src/usage.ts` | Claude/Codex usage retrieval, caching, and backoff |
 | `src/server.ts` | Localhost hook receiver |
 
