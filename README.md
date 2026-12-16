@@ -174,8 +174,9 @@ The repository also contains a small Orca plugin in [`orca-plugin/`](orca-plugin
 | --- | --- | --- |
 | How a change arrives | `orca agent list --json` every 5 s | Orca's `agent.status.changed` plugin event, posted to `127.0.0.1:37654/orca/push` |
 | Delay until the key changes | Up to about 5 s | The moment Orca records the change |
-| Orca CLI runs | Every 5 s, plus after each hook event | Once a minute to reconcile, plus when a new task appears or the bridge reconnects |
-| Task names, workspace, and jump target | From the CLI | From the CLI (unchanged) |
+| Orca CLI runs | Every 5 s, plus after each hook event | Once a minute to reconcile, plus when a new task appears or the bridge reconnects. A resident Node.js worker runs inside Orca instead |
+| Renamed, finished, or archived tasks | Within about 5 s | Within about 60 s (at the next reconcile) |
+| Task names, workspace, and jump target | From the CLI | From the CLI |
 
 How it works:
 
@@ -191,7 +192,7 @@ Install it (requires Orca 1.4.300 or later, with plugins turned on in Orca Setti
 /Applications/Orca.app/Contents/Resources/bin/orca plugin install ./orca-plugin
 ```
 
-The first run installs nothing. It stops with `approval_required`, lists what the plugin would be granted (it runs its own code in a separate Node.js process, and it can read agent status), and prints the exact command to re-run with `--approve <fingerprint>`. Review the list, then run that command yourself. To check what it asks for before installing, run `orca plugin inspect ./orca-plugin`. To stop using it, disable or uninstall it in Orca. The Stream Deck plugin then returns to CLI polling within about 75 seconds.
+The first run installs nothing. It stops with `approval_required`, lists what the plugin would be granted (it runs its own code in a separate Node.js process, and it can read agent status), and prints the exact command to re-run with `--approve <fingerprint>`. Review the list, then run that command yourself. To check what it asks for before installing, run `orca plugin inspect ./orca-plugin`. After you update the plugin files, Orca reports `approval_stale` and asks you to approve again. To stop using it, disable or uninstall it in Orca. The Stream Deck plugin then returns to CLI polling within about 75 seconds.
 
 ## What happens when you press a task key
 

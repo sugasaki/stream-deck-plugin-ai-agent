@@ -120,6 +120,20 @@ test("asks for a CLI read when a pushed task is not in the list yet", () => {
   assert.equal(overlay.agents()!.length, 2);
 });
 
+test("asks only once a minute about a pane the CLI list leaves out", () => {
+  const overlay = new OrcaPushOverlay();
+  overlay.setBaseline(agents(), NOW - 9_000);
+  overlay.apply({ type: "hello" }, NOW);
+  const other = "tab-9:leaf-9";
+  const results = Array.from({ length: 10 }, (_, index) =>
+    overlay.apply(status(other, index % 2 ? "working" : "done", NOW + index * 1_000), NOW + index * 1_000)
+  );
+  assert.deepEqual(results.filter((result) => result === "unknown").length, 1);
+  overlay.setBaseline(agents(), NOW + 20_000);
+  assert.equal(overlay.apply(status(other, "done", NOW + 30_000), NOW + 30_000), "unchanged");
+  assert.equal(overlay.apply(status(other, "working", NOW + ORCA_PUSH_RECONCILE_MS), NOW + ORCA_PUSH_RECONCILE_MS), "unknown");
+});
+
 test("lets a later CLI read replace pushed states", () => {
   const overlay = new OrcaPushOverlay();
   overlay.setBaseline(agents(), NOW - 9_000);

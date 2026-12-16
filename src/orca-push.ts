@@ -57,6 +57,8 @@ interface PushedState {
 export class OrcaPushOverlay {
   #baseline: OrcaAgent[] | undefined;
   #pushed = new Map<string, PushedState>();
+  /** CLIの一覧に無かったpaneKeyと、それで読み直しを頼んだ時刻。 */
+  #unknownAt = new Map<string, number>();
   #lastMessageAt: number | undefined;
 
   /** ブリッジから最近届いているか。届いている間はCLIのポーリングを減らせる。 */
@@ -89,7 +91,18 @@ export class OrcaPushOverlay {
     this.#lastMessageAt = now;
     if (message.type === "hello") return wasActive ? "alive" : "connected";
     const agent = this.#baseline?.find((candidate) => candidate.paneKey === message.paneKey);
-    if (!agent) return wasActive ? "unknown" : "connected";
+    if (!agent) {
+      if (!wasActive) return "connected";
+      // Claude/Codex以外のエージェントや別ホストのタスクはCLIの一覧から除かれるため、
+      // そのイベントのたびにCLIを読まないよう、同じpaneKeyでは照合間隔に1回だけ読み直す。
+      const askedAt = this.#unknownAt.get(message.paneKey);
+      if (askedAt !== undefined && now - askedAt < ORCA_PUSH_RECONCILE_MS) return "unchanged";
+      this.#unknownAt.set(message.paneKey, now);
+      for (const [paneKey, at] of this.#unknownAt) {
+        if (now - at >= ORCA_PUSH_RECONCILE_MS) this.#unknownAt.delete(paneKey);
+      }
+      return "unknown";
+    }
     const current = this.#pushed.get(message.paneKey);
     const currentAt = current?.receivedAt ?? agent.updatedAt;
     if (message.receivedAt < currentAt) return wasActive ? "unchanged" : "connected";
