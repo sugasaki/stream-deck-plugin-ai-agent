@@ -1,5 +1,7 @@
 import path from "node:path";
 
+import { ORCA_SESSION_PREFIX } from "./orca";
+
 export type StatusKind = "offline" | "ready" | "working" | "attention" | "done" | "error";
 export type AgentKind = "claude" | "codex";
 export type AttentionReason = "completion" | "input" | "permission";
@@ -29,6 +31,16 @@ export interface SessionStatus {
   detail: string;
   startedAt: number;
   updatedAt: number;
+  /** Orcaのセッション識別子。Orca由来のタスクと、Orca内で動くフック由来のタスクの両方が持つ。 */
+  orcaSessionId?: string;
+  orcaPaneKey?: string;
+  orcaKind?: "chat" | "terminal";
+  orcaWorktreeId?: string;
+}
+
+export interface HookOrigin {
+  orcaSessionId?: string;
+  orcaPaneKey?: string;
 }
 
 export interface StatusSnapshot extends SessionStatus {
@@ -119,15 +131,90 @@ function sessionKey(payload: HookPayload, agent: AgentKind): string {
   return `${agent}:${asString(payload.session_id) ?? "default"}`;
 }
 
+function isOrcaSession(session: SessionStatus): boolean {
+  return session.sessionId.startsWith(ORCA_SESSION_PREFIX);
+}
+
+function isOptionalString(value: unknown): boolean {
+  return value === undefined || typeof value === "string";
+}
+
 export class StatusStore {
   readonly #sessions = new Map<string, SessionStatus>();
+  #orcaActive = false;
+  #orcaSessionIds = new Set<string>();
+  #orcaPaneKeys = new Set<string>();
 
   syncAgentSessions(agent: AgentKind, sessions: SessionStatus[]): boolean {
+    return this.#syncGroup(
+      (session) => session.agent === agent && !isOrcaSession(session),
+      sessions
+    );
+  }
+
+  /**
+   * Orcaの一覧を正としてOrca由来のタスクを同期する。
+   * `undefined` はOrcaが使えないことを表し、従来のフック・Codex監視の表示に戻す。
+   */
+  syncOrcaSessions(sessions: SessionStatus[] | undefined): boolean {
+    if (!sessions) {
+      const changed = this.#orcaActive;
+      this.#orcaActive = false;
+      this.#orcaSessionIds = new Set();
+      this.#orcaPaneKeys = new Set();
+      return changed;
+    }
+    const wasActive = this.#orcaActive;
+    this.#orcaActive = true;
+    this.#orcaSessionIds = new Set(sessions.flatMap((session) => session.orcaSessionId ?? []));
+    this.#orcaPaneKeys = new Set(sessions.flatMap((session) => session.orcaPaneKey ?? []));
+    const merged = sessions.map((session) => this.#mergeOrcaSession(session));
+    return this.#syncGroup(isOrcaSession, merged) || !wasActive;
+  }
+
+  #mergeOrcaSession(session: SessionStatus): SessionStatus {
+    const previous = this.#sessions.get(session.sessionId);
+    const hookSession = [...this.#sessions.values()].find(
+      (candidate) =>
+        !isOrcaSession(candidate) &&
+        candidate.agent === session.agent &&
+        ((session.orcaSessionId !== undefined && candidate.orcaSessionId === session.orcaSessionId) ||
+          (session.orcaPaneKey !== undefined && candidate.orcaPaneKey === session.orcaPaneKey))
+    );
+    const genericTask = session.task === session.project;
+    const task = genericTask && hookSession && hookSession.task !== hookSession.project
+      ? hookSession.task
+      : session.task;
+    const detail = session.kind === "working" && hookSession?.kind === "working"
+      ? hookSession.detail
+      : session.detail;
+    const startedAt = previous?.kind === session.kind
+      ? previous.startedAt
+      : session.kind === "working" && hookSession?.kind === "working"
+        ? hookSession.startedAt
+        : session.startedAt;
+    return { ...session, task, detail, startedAt };
+  }
+
+  #isVisible(session: SessionStatus): boolean {
+    if (isOrcaSession(session)) return this.#orcaActive;
+    if (!this.#orcaActive) return true;
+    if (session.orcaSessionId !== undefined && this.#orcaSessionIds.has(session.orcaSessionId)) return false;
+    if (session.orcaPaneKey !== undefined && this.#orcaPaneKeys.has(session.orcaPaneKey)) return false;
+    if (session.agent === "codex" && session.originator?.toLowerCase().startsWith("orca")) return false;
+    return true;
+  }
+
+  #visibleSessions(): SessionStatus[] {
+    return [...this.#sessions.values()].filter((session) => this.#isVisible(session));
+  }
+
+  #syncGroup(belongs: (session: SessionStatus) => boolean, sessions: SessionStatus[]): boolean {
     const incoming = new Set(sessions.map((session) => session.sessionId));
     let changed = false;
 
     for (const [id, session] of this.#sessions) {
-      if (session.agent === agent && !incoming.has(id)) {
+      if (belongs(session) && !incoming.has(id)) {
         this.#sessions.delete(id);
         changed = true;
       }
@@ -135,13 +222,14 @@ export class StatusStore {
 
     for (const session of sessions) {
       const previous = this.#sessions.get(session.sessionId);
+      const sameGroup = previous !== undefined && belongs(previous);
       const acknowledged =
-        previous?.agent === agent &&
+        sameGroup &&
         previous.kind === "ready" &&
         session.kind === "attention" &&
         previous.updatedAt >= session.updatedAt;
       const preserveDismissedAlert =
-        previous?.agent === agent &&
+        sameGroup &&
         previous.attentionReason === "completion" &&
         previous.completionAlertDismissed === true &&
         session.attentionReason === "completion" &&
@@ -183,7 +271,11 @@ export class StatusStore {
         (session.attentionReason !== undefined &&
           !["completion", "input", "permission"].includes(session.attentionReason)) ||
         (session.completionAlertDismissed !== undefined &&
-          typeof session.completionAlertDismissed !== "boolean")
+          typeof session.completionAlertDismissed !== "boolean") ||
+        !isOptionalString(session.orcaSessionId) ||
+        !isOptionalString(session.orcaPaneKey) ||
+        !isOptionalString(session.orcaWorktreeId) ||
+        (session.orcaKind !== undefined && session.orcaKind !== "chat" && session.orcaKind !== "terminal")
       ) {
         continue;
       }
@@ -209,7 +301,12 @@ export class StatusStore {
     return true;
   }
 
-  applyHook(payload: HookPayload, now = Date.now(), agent = detectedAgent(payload)): boolean {
+  applyHook(
+    payload: HookPayload,
+    now = Date.now(),
+    agent = detectedAgent(payload),
+    origin: HookOrigin = {}
+  ): boolean {
     const event = asString(payload.hook_event_name);
     if (!event || asString(payload.agent_id)) return false;
 
@@ -225,8 +322,14 @@ export class StatusStore {
       task: previous?.task ?? project,
       detail: previous?.detail ?? "待機中",
       startedAt,
-      updatedAt: now
+      updatedAt: now,
+      originator: previous?.originator,
+      orcaSessionId: origin.orcaSessionId ?? previous?.orcaSessionId,
+      orcaPaneKey: origin.orcaPaneKey ?? previous?.orcaPaneKey
     };
+    if (current.originator === undefined) delete current.originator;
+    if (current.orcaSessionId === undefined) delete current.orcaSessionId;
+    if (current.orcaPaneKey === undefined) delete current.orcaPaneKey;
 
     switch (event) {
       case "SessionStart":
@@ -333,7 +436,7 @@ export class StatusStore {
 
   dismissCompletionAlerts(agent?: AgentKind): boolean {
     let changed = false;
-    for (const session of this.#sessions.values()) {
+    for (const session of this.#visibleSessions()) {
       if (
         (agent === undefined || session.agent === agent) &&
         session.kind === "attention" &&
@@ -367,7 +470,7 @@ export class StatusStore {
       };
     }
 
-    const activeSessions = [...this.#sessions.values()].filter(
+    const activeSessions = this.#visibleSessions().filter(
       (session) =>
         (!agent || session.agent === agent) && ["working", "attention", "error"].includes(session.kind)
     ).length;
@@ -382,7 +485,7 @@ export class StatusStore {
 
   summarySnapshot(now = Date.now(), agent?: AgentKind): StatusSnapshot {
     this.#expire(now);
-    const active = [...this.#sessions.values()].filter(
+    const active = this.#visibleSessions().filter(
       (session) =>
         (!agent || session.agent === agent) && ["working", "attention", "error"].includes(session.kind)
     );
@@ -466,7 +569,7 @@ export class StatusStore {
   }
 
   #ordered(agent?: AgentKind): SessionStatus[] {
-    return [...this.#sessions.values()]
+    return this.#visibleSessions()
       .filter(
         (session) =>
           (!agent || session.agent === agent) && ["working", "attention", "error"].includes(session.kind)

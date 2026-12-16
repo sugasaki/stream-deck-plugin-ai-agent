@@ -16,7 +16,7 @@ const EVENTS = [
   "StopFailure",
   "SessionEnd"
 ];
-const COMMAND = `/usr/bin/curl --silent --max-time 0.25 --request POST --header 'Content-Type: application/json' --data-binary @- http://127.0.0.1:37654/hook/claude >/dev/null 2>&1 || true # ${MARKER}`;
+const COMMAND = `/usr/bin/curl --silent --max-time 0.25 --request POST --header 'Content-Type: application/json' --header "X-Orca-Session-Id: \${ORCA_AGENT_SESSION_ID-}" --header "X-Orca-Pane-Key: \${ORCA_PANE_KEY:-\${ORCA_AGENT_PANE-}}" --data-binary @- http://127.0.0.1:37654/hook/claude >/dev/null 2>&1 || true # ${MARKER}`;
 
 const configDirectory = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude");
 const settingsPath = path.join(configDirectory, "settings.json");

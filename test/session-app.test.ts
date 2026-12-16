@@ -125,3 +125,10 @@ test("falls back to the ChatGPT application when its deep link cannot open", asy
     { kind: "bundle", value: "com.openai.codex" }
   ]);
 });
+
+test("returns Codex tasks started from Orca to Orca", () => {
+  assert.deepEqual(codexLaunchTarget("codex:thread-one", "orca_desktop"), {
+    kind: "bundle",
+    value: "com.stablyai.orca"
+  });
+});
