@@ -189,6 +189,7 @@ export class OrcaAgentMonitor {
   #failures = 0;
   #available = false;
   #timer?: NodeJS.Timeout;
+  #soonTimer?: NodeJS.Timeout;
   #polling = false;
 
   constructor(
@@ -196,7 +197,7 @@ export class OrcaAgentMonitor {
     private readonly onError: (error: unknown) => void,
     options: OrcaAgentMonitorOptions = {}
   ) {
-    this.#intervalMs = options.intervalMs ?? 2_000;
+    this.#intervalMs = options.intervalMs ?? 5_000;
     this.#failureThreshold = options.failureThreshold ?? 3;
     this.#runCommand = options.runCommand ?? createOrcaCommandRunner();
   }
@@ -209,7 +210,19 @@ export class OrcaAgentMonitor {
 
   stop(): void {
     if (this.#timer) clearInterval(this.#timer);
+    if (this.#soonTimer) clearTimeout(this.#soonTimer);
     this.#timer = undefined;
+    this.#soonTimer = undefined;
+  }
+
+  /** フック受信などで状態が変わりそうなときに、短い遅延のあと1回だけ読み直す。 */
+  pollSoon(delayMs = 300): void {
+    if (this.#soonTimer) return;
+    this.#soonTimer = setTimeout(() => {
+      this.#soonTimer = undefined;
+      void this.poll();
+    }, delayMs);
+    this.#soonTimer.unref();
   }
 
   async poll(now = Date.now()): Promise<void> {

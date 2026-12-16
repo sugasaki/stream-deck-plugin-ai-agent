@@ -109,6 +109,7 @@ const hookServer = new HookServer(store, HOOK_PORT, () => {
     streamDeck.logger.error(String(error))
   );
 }, (payload, source) => {
+  orcaAgentMonitor.pollSoon();
   if (source !== "claude" || typeof payload.session_id !== "string") return;
   void refreshClaudeTaskName(
     payload.session_id,

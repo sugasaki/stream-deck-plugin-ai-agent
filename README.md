@@ -80,7 +80,7 @@ npm run codex-hooks:install
 
 In Codex, open `/hooks` and trust the newly installed user hook. This lets permission requests appear immediately.
 
-If you installed the hooks with an earlier version, run both commands again. The updated hooks also send Orca's session identifiers (`ORCA_AGENT_SESSION_ID` and `ORCA_PANE_KEY`, when present) so that a task running in Orca is not shown twice.
+If you installed the hooks with an earlier version, run both commands again. The updated hooks also send Orca's session identifiers (`ORCA_AGENT_SESSION_ID` and `ORCA_PANE_KEY` or `ORCA_AGENT_PANE`, when present) so that a task running in Orca is not shown twice.
 
 ### 3. Arrange the keys
 
@@ -152,7 +152,7 @@ Generic text such as `OK` or `Continue`, local commands, and image notifications
 
 ## Orca integration
 
-When [Orca](https://github.com/stablyai/orca) is running, the plugin reads `orca agent list --json` through the Orca CLI every two seconds and treats Orca as the source of truth for Claude Code and Codex tasks running in it. Other agents in Orca are not shown.
+When [Orca](https://github.com/stablyai/orca) is running, the plugin reads `orca agent list --json` through the Orca CLI every five seconds (and shortly after each hook event) and treats Orca as the source of truth for Claude Code and Codex tasks running in it. Other agents in Orca are not shown.
 
 | Orca state | Display |
 | --- | --- |

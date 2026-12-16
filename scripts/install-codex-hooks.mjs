@@ -13,7 +13,7 @@ const EVENTS = [
   "Stop",
   "SessionEnd"
 ];
-const COMMAND = `/usr/bin/curl --silent --max-time 0.25 --request POST --header 'Content-Type: application/json' --header "X-Orca-Session-Id: \${ORCA_AGENT_SESSION_ID-}" --header "X-Orca-Pane-Key: \${ORCA_PANE_KEY-}" --data-binary @- http://127.0.0.1:37654/hook/codex >/dev/null 2>&1 || true # ${MARKER}`;
+const COMMAND = `/usr/bin/curl --silent --max-time 0.25 --request POST --header 'Content-Type: application/json' --header "X-Orca-Session-Id: \${ORCA_AGENT_SESSION_ID-}" --header "X-Orca-Pane-Key: \${ORCA_PANE_KEY:-\${ORCA_AGENT_PANE-}}" --data-binary @- http://127.0.0.1:37654/hook/codex >/dev/null 2>&1 || true # ${MARKER}`;
 
 const configDirectory = process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
 const hooksPath = path.join(configDirectory, "hooks.json");

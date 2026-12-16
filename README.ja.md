@@ -80,7 +80,7 @@ npm run codex-hooks:install
 
 Codexでは `/hooks` を開き、追加されたユーザーフックを信頼してください。これにより実行許可待ちもすぐに反映されます。
 
-以前のバージョンでフックを追加済みの場合も、両方のコマンドをもう一度実行してください。更新後のフックはOrcaのセッション識別子（`ORCA_AGENT_SESSION_ID`、`ORCA_PANE_KEY`。存在する場合のみ）も送り、Orcaで動くタスクが二重に表示されないようにします。
+以前のバージョンでフックを追加済みの場合も、両方のコマンドをもう一度実行してください。更新後のフックはOrcaのセッション識別子（`ORCA_AGENT_SESSION_ID`、`ORCA_PANE_KEY` または `ORCA_AGENT_PANE`。存在する場合のみ）も送り、Orcaで動くタスクが二重に表示されないようにします。
 
 ### 3. キーを配置
 
@@ -152,7 +152,7 @@ Claude CodeとCodexを合わせ、エージェント側の最終更新日時が�
 
 ## Orca連携
 
-[Orca](https://github.com/stablyai/orca) が起動している間は、Orca CLIの `orca agent list --json` を2秒ごとに読み、Orcaで動くClaude Code/Codexのタスクについては Orca の状態を正とします。Orca上のその他のエージェントは表示しません。
+[Orca](https://github.com/stablyai/orca) が起動している間は、Orca CLIの `orca agent list --json` を5秒ごと（およびフック受信の直後）に読み、Orcaで動くClaude Code/Codexのタスクについては Orca の状態を正とします。Orca上のその他のエージェントは表示しません。
 
 | Orcaの状態 | 表示 |
 | --- | --- |
