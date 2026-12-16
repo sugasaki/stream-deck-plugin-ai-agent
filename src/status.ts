@@ -292,6 +292,18 @@ export class StatusStore {
     return [...this.#sessions.values()];
   }
 
+  /** フックが送らなかったOrcaの識別子を後から補う。既にある値は上書きしない。 */
+  setSessionOrigin(sessionId: string, origin: HookOrigin): boolean {
+    const previous = this.#sessions.get(sessionId);
+    if (!previous || isOrcaSession(previous)) return false;
+    const next = { ...previous };
+    if (next.orcaSessionId === undefined && origin.orcaSessionId) next.orcaSessionId = origin.orcaSessionId;
+    if (next.orcaPaneKey === undefined && origin.orcaPaneKey) next.orcaPaneKey = origin.orcaPaneKey;
+    if (next.orcaSessionId === previous.orcaSessionId && next.orcaPaneKey === previous.orcaPaneKey) return false;
+    this.#sessions.set(sessionId, next);
+    return true;
+  }
+
   updateSessionTask(sessionId: string, task: string): boolean {
     const previous = this.#sessions.get(sessionId);
     if (!previous) return false;
