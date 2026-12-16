@@ -1,5 +1,6 @@
 import streamDeck from "@elgato/streamdeck";
 
+import { ClaudeOrcaOriginResolver } from "./claude-orca-origin";
 import { ClaudeRemoteTitleResolver } from "./claude-remote-title";
 import { ClaudeTaskNameResolver } from "./claude-task-name";
 import { CodexTaskMonitor } from "./codex-task-monitor";
@@ -39,6 +40,7 @@ const store = new StatusStore();
 const persistence = new StatePersistence();
 const claudeRemoteTitles = new ClaudeRemoteTitleResolver();
 const claudeTaskNames = new ClaudeTaskNameResolver();
+const claudeOrcaOrigins = new ClaudeOrcaOriginResolver();
 const usageProvider = new CombinedUsageProvider({
   onError: (provider, error) =>
     streamDeck.logger.error(`Could not read ${provider} usage: ${String(error)}`)
@@ -103,6 +105,19 @@ const refreshClaudeTaskName = async (sessionId: string, transcriptPath?: string)
     streamDeck.logger.error(`Could not read Claude task name: ${String(error)}`);
   }
 };
+const refreshClaudeOrcaOrigin = async (sessionId: string): Promise<void> => {
+  const key = `claude:${sessionId}`;
+  const session = store.export().find((candidate) => candidate.sessionId === key);
+  if (!session || session.orcaSessionId !== undefined || session.orcaPaneKey !== undefined) return;
+  try {
+    const origin = await claudeOrcaOrigins.resolve(sessionId);
+    if (!origin || !store.setSessionOrigin(key, origin)) return;
+    saveState();
+    await Promise.all(statusActions.map((statusAction) => statusAction.refresh()));
+  } catch (error: unknown) {
+    streamDeck.logger.debug(`Could not read the Orca origin of a Claude session: ${String(error)}`);
+  }
+};
 const hookServer = new HookServer(store, HOOK_PORT, () => {
   saveState();
   void Promise.all(statusActions.map((statusAction) => statusAction.refresh())).catch((error: unknown) =>
@@ -111,6 +126,7 @@ const hookServer = new HookServer(store, HOOK_PORT, () => {
 }, (payload, source) => {
   orcaAgentMonitor.pollSoon();
   if (source !== "claude" || typeof payload.session_id !== "string") return;
+  void refreshClaudeOrcaOrigin(payload.session_id);
   void refreshClaudeTaskName(
     payload.session_id,
     typeof payload.transcript_path === "string" ? payload.transcript_path : undefined
@@ -146,6 +162,7 @@ codexTaskMonitor.start();
 orcaAgentMonitor.start();
 for (const session of store.export()) {
   if (session.agent === "claude" && session.sessionId.startsWith("claude:")) {
+    void refreshClaudeOrcaOrigin(session.sessionId.slice("claude:".length));
     void refreshClaudeTaskName(session.sessionId.slice("claude:".length));
   }
 }
@@ -153,6 +170,7 @@ for (const session of store.export()) {
 const claudeTitleTimer = setInterval(() => {
   for (const session of store.export()) {
     if (session.agent === "claude" && session.sessionId.startsWith("claude:")) {
+      void refreshClaudeOrcaOrigin(session.sessionId.slice("claude:".length));
       void refreshClaudeTaskName(session.sessionId.slice("claude:".length));
     }
   }
