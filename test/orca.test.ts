@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { request } from "node:http";
 import test from "node:test";
 
+import { ClaudeOrcaOriginResolver, orcaOriginFromProcessEnvironment } from "../src/claude-orca-origin";
 import {
   findOrcaCli,
   focusOrcaSession,
@@ -330,4 +331,59 @@ test("reads Orca identifiers sent by the hook command", async () => {
   const [session] = store.export();
   assert.equal(session?.orcaSessionId, "3a3aa111-dd70-4528-b3a4-812c95583871");
   assert.equal(session?.orcaPaneKey, undefined);
+});
+
+test("reads only Orca identifiers from a Claude process environment", () => {
+  const output =
+    "/usr/local/bin/claude --resume x CLAUDE_CODE_ENTRYPOINT=orca ORCA_AGENT_SESSION_TOKEN=secret " +
+    "ORCA_AGENT_SESSION_ID=3a3aa111-dd70-4528-b3a4-812c95583871 ORCA_AGENT_PANE=tab-1:leaf-1 HOME=/Users/me\n";
+  assert.deepEqual(orcaOriginFromProcessEnvironment(output), {
+    orcaSessionId: "3a3aa111-dd70-4528-b3a4-812c95583871",
+    orcaPaneKey: "tab-1:leaf-1"
+  });
+  assert.equal(orcaOriginFromProcessEnvironment("/usr/local/bin/claude CLAUDE_CODE_ENTRYPOINT=claude-desktop"), undefined);
+});
+
+test("merges a Claude session that started before the hook update into its Orca task", async () => {
+  const store = new StatusStore();
+  hookSession(store, "old-hook-session");
+  store.syncOrcaSessions([orcaSessionFromAgent(orcaAgent())]);
+  assert.equal(store.sessionSnapshot(1, NOW).sessionId, "claude:old-hook-session");
+
+  let psCalls = 0;
+  const resolver = new ClaudeOrcaOriginResolver({
+    readSessionRecords: async () => [{ pid: 42, sessionId: "old-hook-session" }],
+    readProcessEnvironment: async (pid) => {
+      psCalls++;
+      return pid === 42 ? "claude ORCA_AGENT_SESSION_ID=3a3aa111-dd70-4528-b3a4-812c95583871" : undefined;
+    }
+  });
+  const origin = await resolver.resolve("old-hook-session", NOW);
+  assert.ok(origin);
+  assert.equal(store.setSessionOrigin("claude:old-hook-session", origin), true);
+  assert.equal(store.setSessionOrigin("claude:old-hook-session", origin), false);
+  store.syncOrcaSessions([orcaSessionFromAgent(orcaAgent())]);
+  assert.deepEqual([0, 1].map((slot) => store.sessionSnapshot(slot, NOW).sessionId), [
+    "orca:3a3aa111-dd70-4528-b3a4-812c95583871",
+    "empty:1"
+  ]);
+  await resolver.resolve("old-hook-session", NOW);
+  assert.equal(psCalls, 1);
+});
+
+test("does not re-read a non-Orca Claude process on every hook", async () => {
+  let psCalls = 0;
+  const resolver = new ClaudeOrcaOriginResolver({
+    readSessionRecords: async () => [{ pid: 7, sessionId: "desktop" }],
+    readProcessEnvironment: async () => {
+      psCalls++;
+      return "claude CLAUDE_CODE_ENTRYPOINT=claude-desktop";
+    },
+    missTtlMs: 60_000
+  });
+  assert.equal(await resolver.resolve("desktop", NOW), undefined);
+  assert.equal(await resolver.resolve("desktop", NOW + 1_000), undefined);
+  assert.equal(psCalls, 1);
+  await resolver.resolve("desktop", NOW + 61_000);
+  assert.equal(psCalls, 2);
 });

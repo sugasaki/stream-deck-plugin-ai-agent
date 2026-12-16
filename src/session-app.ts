@@ -93,7 +93,7 @@ async function defaultReadProcess(pid: number): Promise<ProcessInfo | undefined>
   }
 }
 
-async function defaultReadClaudeSessionRecords(root: string): Promise<ClaudeSessionRecord[]> {
+export async function readClaudeSessionRecords(root: string): Promise<ClaudeSessionRecord[]> {
   let entries;
   try {
     entries = await readdir(root, { withFileTypes: true });
@@ -169,7 +169,7 @@ export class SessionAppActivator {
     );
     this.#readProcess = options.readProcess ?? defaultReadProcess;
     this.#readClaudeSessionRecords = options.readClaudeSessionRecords ??
-      (() => defaultReadClaudeSessionRecords(sessionsRoot));
+      (() => readClaudeSessionRecords(sessionsRoot));
     this.#openTarget = options.openTarget ?? defaultOpenTarget;
     this.#focusOrcaSession = options.focusOrcaSession ?? ((_session, openApp) => openApp());
     this.#onError = options.onError;
