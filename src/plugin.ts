@@ -10,6 +10,7 @@ import {
   OrcaAgentMonitor,
   orcaSessionFromAgent
 } from "./orca";
+import { ORCA_PUSH_RECONCILE_MS, OrcaPushOverlay } from "./orca-push";
 import { HookServer } from "./server";
 import { SessionAppActivator } from "./session-app";
 import { StatusStore } from "./status";
@@ -45,6 +46,7 @@ const usageProvider = new CombinedUsageProvider({
 });
 const usageAction = new CombinedUsageAction(usageProvider);
 const orcaCommand = createOrcaCommandRunner();
+const orcaPush = new OrcaPushOverlay();
 const sessionAppActivator = new SessionAppActivator({
   focusOrcaSession: (session, openApp) =>
     focusOrcaSession(session, orcaCommand, openApp, (error) =>
@@ -109,12 +111,21 @@ const hookServer = new HookServer(store, HOOK_PORT, () => {
     streamDeck.logger.error(String(error))
   );
 }, (payload, source) => {
-  orcaAgentMonitor.pollSoon();
+  // Stream Deck Bridgeが動いている間は、Orcaの状態変化はプッシュで届くのでCLIを読まない。
+  if (!orcaPush.isActive()) orcaAgentMonitor.pollSoon();
   if (source !== "claude" || typeof payload.session_id !== "string") return;
   void refreshClaudeTaskName(
     payload.session_id,
     typeof payload.transcript_path === "string" ? payload.transcript_path : undefined
   );
+}, (message) => {
+  const result = orcaPush.apply(message);
+  if (result === "connected") {
+    streamDeck.logger.info("Receiving Orca task status from the Stream Deck Bridge plugin");
+  }
+  if (result === "changed") syncOrcaSessions();
+  // 接続し直したときと、CLIの一覧に無い新しいタスクは、CLIで一覧ごと読み直す。
+  if (result === "connected" || result === "unknown") orcaAgentMonitor.pollSoon(0);
 });
 const codexTaskMonitor = new CodexTaskMonitor(
   (sessions) => {
@@ -127,16 +138,24 @@ const codexTaskMonitor = new CodexTaskMonitor(
   (error) => streamDeck.logger.error(`Could not read Codex task state: ${String(error)}`)
 );
 
+const syncOrcaSessions = (): void => {
+  if (!store.syncOrcaSessions(orcaPush.agents()?.map(orcaSessionFromAgent))) return;
+  saveState();
+  void Promise.all(statusActions.map((statusAction) => statusAction.refresh())).catch((error: unknown) =>
+    streamDeck.logger.error(String(error))
+  );
+};
 const orcaAgentMonitor = new OrcaAgentMonitor(
   (agents) => {
-    if (!store.syncOrcaSessions(agents?.map(orcaSessionFromAgent))) return;
-    saveState();
-    void Promise.all(statusActions.map((statusAction) => statusAction.refresh())).catch((error: unknown) =>
-      streamDeck.logger.error(String(error))
-    );
+    orcaPush.setBaseline(agents);
+    syncOrcaSessions();
   },
   (error) => streamDeck.logger.info(`Orca task list is unavailable; using hooks only: ${String(error)}`),
-  { runCommand: orcaCommand }
+  {
+    runCommand: orcaCommand,
+    // プッシュが届いている間は、CLIは取りこぼしの照合だけに使う。
+    scheduledIntervalMs: (now) => (orcaPush.isActive(now) ? ORCA_PUSH_RECONCILE_MS : 0)
+  }
 );
 
 for (const statusAction of statusActions) streamDeck.actions.registerAction(statusAction);
