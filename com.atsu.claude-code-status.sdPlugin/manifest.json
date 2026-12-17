@@ -267,6 +267,125 @@
           "ShowTitle": false
         }
       ]
+    },
+    {
+      "Name": "キュー: 次の1件（左上）",
+      "UUID": "com.atsu.claude-code-status.queue-head-tl",
+      "Icon": "imgs/actions/status/icon",
+      "Tooltip": "確認待ちキュー: 次に対応すべき1件を、左上・右上・左下・右下の4キーで1枚の大きなタイルとして表示します。短押しで起動元へ移動、0.8秒以上の長押しで確認済みにして次の1件へ進みます。",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/actions/status/key",
+          "TitleAlignment": "middle",
+          "TitleColor": "#FFFFFF",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "キュー: 次の1件（右上）",
+      "UUID": "com.atsu.claude-code-status.queue-head-tr",
+      "Icon": "imgs/actions/status/icon",
+      "Tooltip": "確認待ちキュー: 次に対応すべき1件を、左上・右上・左下・右下の4キーで1枚の大きなタイルとして表示します。短押しで起動元へ移動、0.8秒以上の長押しで確認済みにして次の1件へ進みます。",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/actions/status/key",
+          "TitleAlignment": "middle",
+          "TitleColor": "#FFFFFF",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "キュー: 次の1件（左下）",
+      "UUID": "com.atsu.claude-code-status.queue-head-bl",
+      "Icon": "imgs/actions/status/icon",
+      "Tooltip": "確認待ちキュー: 次に対応すべき1件を、左上・右上・左下・右下の4キーで1枚の大きなタイルとして表示します。短押しで起動元へ移動、0.8秒以上の長押しで確認済みにして次の1件へ進みます。",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/actions/status/key",
+          "TitleAlignment": "middle",
+          "TitleColor": "#FFFFFF",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "キュー: 次の1件（右下）",
+      "UUID": "com.atsu.claude-code-status.queue-head-br",
+      "Icon": "imgs/actions/status/icon",
+      "Tooltip": "確認待ちキュー: 次に対応すべき1件を、左上・右上・左下・右下の4キーで1枚の大きなタイルとして表示します。短押しで起動元へ移動、0.8秒以上の長押しで確認済みにして次の1件へ進みます。",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/actions/status/key",
+          "TitleAlignment": "middle",
+          "TitleColor": "#FFFFFF",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "キュー: 次へ（後回し）",
+      "UUID": "com.atsu.claude-code-status.queue-skip",
+      "Icon": "imgs/actions/status/icon",
+      "Tooltip": "確認待ちキューの先頭を末尾へ回し、次の1件を表示します。確認待ちの件数も表示します。",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/actions/status/key",
+          "TitleAlignment": "middle",
+          "TitleColor": "#FFFFFF",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "キュー: その次",
+      "UUID": "com.atsu.claude-code-status.queue-up-next",
+      "Icon": "imgs/actions/status/icon",
+      "Tooltip": "確認待ちキューの2番目を表示します。短押しで起動元へ移動、長押しで確認済みにします。",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/actions/status/key",
+          "TitleAlignment": "middle",
+          "TitleColor": "#FFFFFF",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "キュー: 作業中",
+      "UUID": "com.atsu.claude-code-status.queue-working",
+      "Icon": "imgs/actions/status/icon",
+      "Tooltip": "作業中の件数と、最近更新された作業中タスクを表示します。短押しでそのタスクの起動元へ移動します。",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/actions/status/key",
+          "TitleAlignment": "middle",
+          "TitleColor": "#FFFFFF",
+          "ShowTitle": false
+        }
+      ]
     }
   ],
   "Category": "Claude & Codex Status",

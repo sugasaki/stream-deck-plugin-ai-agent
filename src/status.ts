@@ -89,7 +89,7 @@ function projectName(cwd: unknown): string {
   return path.basename(value) || "Claude Code";
 }
 
-function toolLabel(toolName: unknown): string {
+export function toolLabel(toolName: unknown): string {
   const value = asString(toolName);
   if (!value) return "処理中";
   if (TOOL_LABELS[value]) return TOOL_LABELS[value];
@@ -125,6 +125,11 @@ function asksForAnswer(message: unknown): boolean {
 
 function detectedAgent(payload: HookPayload): AgentKind {
   return asString(payload.model) ? "codex" : "claude";
+}
+
+/** フックのペイロードが表すタスクの、ストア上の識別子。 */
+export function hookSessionKey(payload: HookPayload, source?: AgentKind): string {
+  return sessionKey(payload, source ?? detectedAgent(payload));
 }
 
 function sessionKey(payload: HookPayload, agent: AgentKind): string {
@@ -573,6 +578,12 @@ export class StatusStore {
       activeSessions: sessions.filter((session) => ["working", "attention", "error"].includes(session.kind)).length,
       elapsedMs: Math.max(0, end - selected.startedAt)
     };
+  }
+
+  /** 表示対象のうち、作業中・確認待ち・エラーのタスク(更新の新しい順)。確認待ちキューが使う。 */
+  activeSessions(now = Date.now()): SessionStatus[] {
+    this.#expire(now);
+    return this.#ordered();
   }
 
   #select(now: number, agent?: AgentKind): SessionStatus | undefined {

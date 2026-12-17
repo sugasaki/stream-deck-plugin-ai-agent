@@ -114,6 +114,32 @@ Page 2 continues the same update-time order with eight more tasks:
 
 The legacy `AI Agent Status` action remains for compatibility but is hidden from the list of new actions. You can remove it if it is still assigned to a key.
 
+### Alternative layout: attention queue
+
+Instead of the update-time list, you can lay out a page that shows **only the next task to handle**, large, across four keys. The list reorders itself every few seconds while many tasks are working; the queue does not, because working tasks never move it. Use it on its own page or profile; both layouts can be installed at once.
+
+| Position | Action shown in Stream Deck | Purpose |
+| --- | --- | --- |
+| Top 1 | `キュー: 次の1件（左上）` | Top-left quarter of the next-task tile |
+| Top 2 | `キュー: 次の1件（右上）` | Top-right quarter |
+| Top 3 | `キュー: 次へ（後回し）` | Sends the next task to the back of the queue; shows how many are waiting |
+| Top 4 | `キュー: その次` | The task after the next one |
+| Bottom 1 | `キュー: 次の1件（左下）` | Bottom-left quarter |
+| Bottom 2 | `キュー: 次の1件（右下）` | Bottom-right quarter |
+| Bottom 3 | `キュー: 作業中` | Number of working tasks and the most recently updated one |
+| Bottom 4 | `Claude 5時間 + Codex 週間使用率` | Combined usage display |
+
+- The tile shows **what the agent is asking you**, not just its state:
+  - Permission request: the tool name (`Bash`, `Edit`, …) and what it wants to run, such as the command or the file.
+  - Question (`AskUserQuestion`): the question and its numbered choices.
+  - Finished reply: the part of the reply addressed to you. If a paragraph ends with a question, the tile shows that paragraph and everything after it; otherwise it shows the last paragraph. Markdown symbols are removed.
+- Long text is split into pages of four lines, which switch every 5 seconds; the bottom-right corner shows the page number.
+- The content comes from the hook payloads the plugin already receives (`tool_input`, `last_assistant_message`). For Orca tasks without a hook, the plugin reads the latest reply once with `orca agent read` when the task reaches the top of the queue, and again only when the task changes. Until that read finishes, the tile shows the state and task name as before.
+- The tile also shows the agent, the task name, and how long it has been waiting. Agents that are blocked on permission or input get a thick red frame.
+- Order: tasks blocked on permission or input first, longest-waiting first; then finished replies, newest first. A skipped task goes to the back and returns to its place when it changes again.
+- Short press on any of the four tile keys (or on `その次`) brings the task's app to the front, as a task key does. Hold for 0.8 seconds or longer to mark it as checked; the next task takes its place.
+- Text is split at the gap between keys, so no character is cut by the bezel.
+
 ## Status meanings
 
 | Display | Meaning |
@@ -257,7 +283,8 @@ Local session names and status monitoring continue to work when Remote Control i
 ## Privacy and credentials
 
 - The plugin does not store conversation bodies, full prompts, file contents, or tool input and output.
-- The Orca agent list includes the latest assistant message. The plugin discards it while parsing and never stores or logs it.
+- The attention queue tile shows what the agent is asking: the command or file in a permission request, a question, or part of the latest reply. This text is kept only in memory while the task is waiting. It is never written to the session state file or to logs, and it is lost when the plugin restarts.
+- The Orca agent list includes the latest assistant message. The plugin discards it while parsing and never stores or logs it. The queue reads the latest reply with `orca agent read` only for a task it is about to show.
 - The Stream Deck Bridge Orca plugin sends only a pane key, a state, and a timestamp to localhost. It never sends conversation text, prompts, titles, or paths.
 - Session names are limited to 80 characters and split into at most three display lines.
 - Usage providers read the existing Claude Code and Codex login, but the plugin does not save tokens in its own files.
@@ -355,6 +382,9 @@ Key implementation files:
 | --- | --- |
 | `src/status.ts` | Session state, sorting, and restoration |
 | `src/render.ts` | Summary and task key SVG rendering |
+| `src/attention-queue.ts` | Attention queue ordering and skipping |
+| `src/agent-prompt.ts` | What the agent is asking (permission, question, reply excerpt), kept in memory only |
+| `src/queue-action.ts` / `src/queue-render.ts` | Attention queue keys and their SVG |
 | `src/codex-task-monitor.ts` | Local Codex task monitoring |
 | `src/claude-task-name.ts` | Local Claude session title resolution |
 | `src/claude-remote-title.ts` | Claude Remote Control title resolution |

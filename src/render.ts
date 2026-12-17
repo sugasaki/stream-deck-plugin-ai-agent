@@ -10,7 +10,7 @@ const STATUS_LABELS: Record<StatusKind, string> = {
   error: "エラー"
 };
 
-const AGENT_THEMES = {
+export const AGENT_THEMES = {
   claude: { border: "#E36B3A" },
   codex: { border: "#1E96FF" },
   neutral: { border: "#4A4F58" }
@@ -26,7 +26,7 @@ const COMPLETION_PULSE_BACKGROUND = "#FFD600";
 const COMPLETION_DARK_TEXT = "#17120A";
 const COMPLETION_PULSE_MS = 10_000;
 
-function escapeXml(value: string): string {
+export function escapeXml(value: string): string {
   return value.replace(/[<>&"']/g, (character) => {
     const entities: Record<string, string> = {
       "<": "&lt;",
@@ -39,7 +39,7 @@ function escapeXml(value: string): string {
   });
 }
 
-function characterWidth(character: string): number {
+export function characterWidth(character: string): number {
   if (/\s/.test(character)) return 0.35;
   return /^[\u0020-\u007e]$/.test(character) ? 0.55 : 1;
 }
@@ -90,7 +90,7 @@ function updatedAgo(value: number): string {
   return `更新 ${Math.floor(hours / 24)}日前`;
 }
 
-function workingIndicator(color: string, now: number, x: number, y: number): string {
+export function workingIndicator(color: string, now: number, x: number, y: number): string {
   const frame = Math.floor(now / 200) % 12;
   const spokes = Array.from({ length: 12 }, (_, index) => {
     const angle = index * Math.PI / 6 - Math.PI / 2;
@@ -105,7 +105,7 @@ function workingIndicator(color: string, now: number, x: number, y: number): str
   return `<g data-indicator="working" data-frame="${frame}">${spokes}</g>`;
 }
 
-function attentionIndicator(now: number, updatedAt: number, x: number, y: number): string {
+export function attentionIndicator(now: number, updatedAt: number, x: number, y: number): string {
   const recentlyChanged = now >= updatedAt && now - updatedAt < 10_000;
   const pulse = recentlyChanged && Math.floor(now / 500) % 2 === 0;
   const halo = pulse
