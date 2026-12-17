@@ -89,7 +89,7 @@ function projectName(cwd: unknown): string {
   return path.basename(value) || "Claude Code";
 }
 
-function toolLabel(toolName: unknown): string {
+export function toolLabel(toolName: unknown): string {
   const value = asString(toolName);
   if (!value) return "処理中";
   if (TOOL_LABELS[value]) return TOOL_LABELS[value];
@@ -125,6 +125,11 @@ function asksForAnswer(message: unknown): boolean {
 
 function detectedAgent(payload: HookPayload): AgentKind {
   return asString(payload.model) ? "codex" : "claude";
+}
+
+/** フックのペイロードが表すタスクの、ストア上の識別子。 */
+export function hookSessionKey(payload: HookPayload, source?: AgentKind): string {
+  return sessionKey(payload, source ?? detectedAgent(payload));
 }
 
 function sessionKey(payload: HookPayload, agent: AgentKind): string {

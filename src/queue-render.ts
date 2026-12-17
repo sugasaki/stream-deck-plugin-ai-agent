@@ -1,5 +1,6 @@
 import { renderAgentIcon } from "./agent-icons";
 import { AGENT_THEMES, attentionIndicator, characterWidth, escapeXml, workingIndicator } from "./render";
+import type { AgentPrompt } from "./agent-prompt";
 import type { AttentionReason, SessionStatus } from "./status";
 
 /**
@@ -101,11 +102,87 @@ function seamParts(leftText: string, rightText: string, y: number, size: number,
 
 const SEAM_PADDING = 7;
 
+/** 左右のキーにまたがる1行。左半分と右半分。 */
+export type SeamLine = [string, string];
+
+function takeWidth(characters: readonly string[], start: number, maxWidth: number): number {
+  let width = 0;
+  let end = start;
+  while (end < characters.length && characters[end] !== "\n") {
+    const next = width + characterWidth(characters[end]!);
+    if (next > maxWidth) break;
+    width = next;
+    end++;
+  }
+  // 英単語やパスの途中で切れるなら、直前の空白か「/」の後ろまで戻す(戻りすぎる場合は戻さない)。
+  const word = /[A-Za-z0-9_.-]/;
+  if (end < characters.length && end > start && word.test(characters[end]!) && word.test(characters[end - 1]!)) {
+    let space = end - 1;
+    while (space > start && characters[space] !== " " && characters[space] !== "/") space--;
+    if (space > start + (end - start) * 0.25) end = space + 1;
+  }
+  return end === start && start < characters.length && characters[start] !== "\n" ? start + 1 : end;
+}
+
+/**
+ * 本文を、キーの境目で左右に分けた行の並びにする。
+ * 1行は「左のキーに入るだけ」→「右のキーに入るだけ」の順に詰める。改行は行の区切りとして残す。
+ */
+export function wrapSeamLines(value: string, halfWidth: number): SeamLine[] {
+  const lines: SeamLine[] = [];
+  for (const paragraph of value.split("\n")) {
+    const characters = [...paragraph.trim()];
+    let start = 0;
+    if (characters.length === 0) continue;
+    while (start < characters.length) {
+      const middle = takeWidth(characters, start, halfWidth);
+      const end = takeWidth(characters, middle, halfWidth);
+      lines.push([characters.slice(start, middle).join("").trim(), characters.slice(middle, end).join("").trim()]);
+      start = end;
+      while (characters[start] === " ") start++;
+    }
+  }
+  return lines;
+}
+
+function seamLeftAligned(line: SeamLine, y: number, size: number, fill: string, weight: number): string {
+  const attributes = `fill="${fill}" font-size="${size}" font-weight="${weight}" font-family="${FONT}"`;
+  return `<text x="${BODY_MARGIN}" y="${y}" ${attributes}>${escapeXml(line[0])}</text>` +
+    `<text x="${KEY + SEAM_PADDING}" y="${y}" ${attributes}>${escapeXml(line[1])}</text>`;
+}
+
+const BODY_MARGIN = 24;
+const BODY_SIZE = 20;
+/** 本文の各行のベースライン。上下のキーの境目(y=144)をまたがないよう、1行目だけ上のキーに置き、下の足元の文字とも離す。 */
+const BODY_BASELINES = [132, 176, 204, 232];
+const BODY_LINES = BODY_BASELINES.length;
+/** 1つのキーに入る本文の幅(全角1文字=1)。 */
+const BODY_HALF_WIDTH = (KEY - SEAM_PADDING - BODY_MARGIN) / BODY_SIZE;
+/** 本文が入りきらないとき、次のページへ切り替える間隔。 */
+export const PROMPT_PAGE_MS = 5_000;
+
+const PROMPT_LABELS: Record<AgentPrompt["kind"], string> = {
+  permission: "許可待ち",
+  question: "質問",
+  message: "返信"
+};
+
+/** 本文の行(選択肢を含む)を、1ページに入る行数ずつに分ける。 */
+export function promptPages(prompt: AgentPrompt): SeamLine[][] {
+  const options = (prompt.options ?? []).map((option, index) => `${index + 1}. ${option}`);
+  const body = [prompt.text, ...options].filter(Boolean).join("\n");
+  const lines = wrapSeamLines(body, BODY_HALF_WIDTH);
+  const pages: SeamLine[][] = [];
+  for (let index = 0; index < lines.length; index += BODY_LINES) pages.push(lines.slice(index, index + BODY_LINES));
+  return pages;
+}
+
 /** 288px四方のタイル全体のSVG本体。文字はどれもキーの境目(縦横とも144px)をまたがない。 */
 export function tileContent(
   head: SessionStatus | undefined,
   info: { position: number; total: number; working: number },
-  now: number
+  now: number,
+  prompt?: AgentPrompt
 ): string {
   if (!head) {
     return `<rect x="3" y="3" width="282" height="282" rx="26" fill="${BACKGROUND}" stroke="${AGENT_THEMES.neutral.border}" stroke-width="5"/>
@@ -118,23 +195,47 @@ export function tileContent(
   const reason = head.attentionReason ?? "input";
   const blocking = reason !== "completion";
   const frame = AGENT_THEMES[head.agent].border;
-  const lines = wrapLines(head.task, 7.6, 3);
-  const lineY = lines.length === 1 ? [200] : lines.length === 2 ? [188, 222] : [176, 210, 244];
-  const taskText = lines.map((line, index) => seamText(line, lineY[index]!, 26, TEXT)).join("");
   // 止まっているもの(許可待ち・入力待ち)は太い赤枠で、返信完了より目立たせる。
   const border = blocking ? ATTENTION_MARK : frame;
   const borderWidth = blocking ? 10 : 6;
   const footerColor = blocking ? ATTENTION_TEXT : TEXT;
-  return `<rect x="5" y="5" width="278" height="278" rx="26" fill="${BACKGROUND}" stroke="${border}" stroke-width="${borderWidth}"/>
+  const header = `<rect x="5" y="5" width="278" height="278" rx="26" fill="${BACKGROUND}" stroke="${border}" stroke-width="${borderWidth}"/>
   <rect x="14" y="14" width="260" height="260" rx="20" fill="none" stroke="${frame}" stroke-width="2" opacity="0.7"/>
   ${renderAgentIcon(head.agent, frame, 22, 22, 28)}
   <text x="54" y="42" fill="${TEXT}" font-size="16" font-weight="800" letter-spacing="1" font-family="${FONT}">${head.agent === "codex" ? "CODEX" : "CLAUDE"}</text>
-  <text x="264" y="42" text-anchor="end" fill="${MUTED}" font-size="16" font-weight="800" font-family="${FONT}">${info.position}/${info.total}件</text>
+  <text x="264" y="42" text-anchor="end" fill="${MUTED}" font-size="16" font-weight="800" font-family="${FONT}">${info.position}/${info.total}件</text>`;
+  const waiting = `<text x="${KEY / 2 + 6}" y="272" text-anchor="middle" fill="${footerColor}" font-size="15" font-weight="800" font-family="${FONT}">待ち ${escapeXml(waitingFor(now - head.updatedAt))}</text>`;
+
+  const pages = prompt ? promptPages(prompt) : [];
+  if (!prompt || pages.length === 0) {
+    // 内容がまだ無い(読み込み中・取得できない)ときは、従来どおり状態とタスク名を大きく出す。
+    const lines = wrapLines(head.task, 7.6, 3);
+    const lineY = lines.length === 1 ? [200] : lines.length === 2 ? [188, 222] : [176, 210, 244];
+    const taskText = lines.map((line, index) => seamText(line, lineY[index]!, 26, TEXT)).join("");
+    return `${header}
   ${attentionIndicator(now, head.updatedAt, 34, 102)}
   ${seamText(REASON_LABELS[reason], 118, 42, ATTENTION_TEXT, 900)}
   ${taskText}
-  <text x="${KEY / 2 + 6}" y="272" text-anchor="middle" fill="${footerColor}" font-size="15" font-weight="800" font-family="${FONT}">待ち ${escapeXml(waitingFor(now - head.updatedAt))}</text>
+  ${waiting}
   <text x="${KEY + KEY / 2 - 6}" y="272" text-anchor="middle" fill="${footerColor}" font-size="15" font-weight="800" font-family="${FONT}">長押しで確認済</text>`;
+  }
+
+  const pageIndex = Math.floor(now / PROMPT_PAGE_MS) % pages.length;
+  // 見出しは右のキーに収まる長さで切る。見出しが無ければ状態名を左のキーにまとめて置く。
+  const heading = prompt.heading ? wrapLines(prompt.heading, (KEY - SEAM_PADDING - 22) / 24, 1)[0] ?? "" : "";
+  const label: SeamLine = [PROMPT_LABELS[prompt.kind], heading];
+  const task = wrapLines(head.task, BODY_HALF_WIDTH * 2 * (BODY_SIZE / 16), 1)[0] ?? "";
+  const body = pages[pageIndex]!
+    .map((line, index) => seamLeftAligned(line, BODY_BASELINES[index]!, BODY_SIZE, TEXT, 700))
+    .join("");
+  const pageLabel = pages.length > 1 ? `${pageIndex + 1}/${pages.length}ページ` : "長押しで確認済";
+  return `${header}
+  ${attentionIndicator(now, head.updatedAt, 26, 70)}
+  ${seamText(label, 78, 24, ATTENTION_TEXT, 900)}
+  ${seamText(task, 104, 16, MUTED, 700)}
+  ${body}
+  ${waiting}
+  <text x="${KEY + KEY / 2 - 6}" y="272" text-anchor="middle" fill="${footerColor}" font-size="15" font-weight="800" font-family="${FONT}">${pageLabel}</text>`;
 }
 
 /** タイルのうち、1つのキーに当たる4分の1を切り出す。 */

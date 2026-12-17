@@ -1,5 +1,6 @@
 import streamDeck from "@elgato/streamdeck";
 
+import { promptFromOrcaRead } from "./agent-prompt";
 import { ClaudeOrcaOriginResolver } from "./claude-orca-origin";
 import { ClaudeRemoteTitleResolver } from "./claude-remote-title";
 import { ClaudeTaskNameResolver } from "./claude-task-name";
@@ -15,7 +16,7 @@ import { ORCA_PUSH_RECONCILE_MS, OrcaPushOverlay } from "./orca-push";
 import { createQueueActions, QueueContext, refreshQueueActions } from "./queue-action";
 import { HookServer } from "./server";
 import { SessionAppActivator } from "./session-app";
-import { StatusStore } from "./status";
+import { hookSessionKey, StatusStore } from "./status";
 import { CombinedUsageProvider } from "./usage";
 import { CombinedUsageAction } from "./usage-action";
 import {
@@ -127,6 +128,14 @@ const hookServer = new HookServer(store, HOOK_PORT, () => {
     streamDeck.logger.error(String(error))
   );
 }, (payload, source) => {
+  // 応答を求める内容(許可を求めるコマンド・質問・返信)はメモリ上だけに置く。保存もログ出力もしない。
+  const sessionKey = hookSessionKey(payload, source);
+  const orcaSessionId = store.export().find((session) => session.sessionId === sessionKey)?.orcaSessionId;
+  if (queueContext.prompts.applyHook(sessionKey, payload, orcaSessionId)) {
+    void refreshQueueActions(queueContext, queueActions).catch((error: unknown) =>
+      streamDeck.logger.error(String(error))
+    );
+  }
   // Stream Deck Bridgeが動いている間は、Orcaの状態変化はプッシュで届くのでCLIを読まない。
   if (!orcaPush.isActive()) orcaAgentMonitor.pollSoon();
   if (source !== "claude" || typeof payload.session_id !== "string") return;
@@ -177,6 +186,7 @@ const orcaAgentMonitor = new OrcaAgentMonitor(
 
 /** 一覧型と確認待ちキュー型のキーを、同じ時点の状態で描き直す。 */
 function refreshKeys(): Promise<unknown> {
+  queueContext.prompts.retain(store.export());
   return Promise.all([
     ...statusActions.map((statusAction) => statusAction.refresh()),
     refreshQueueActions(queueContext, queueActions)
@@ -184,10 +194,23 @@ function refreshKeys(): Promise<unknown> {
 }
 
 // 確認待ちキュー型のキー。一覧型(statusActions)とは別のアクションで、プロファイルでどちらかを選ぶ。
-const queueContext = new QueueContext(store, sessionAppActivator, () => {
-  saveState();
-  void refreshKeys().catch((error: unknown) => streamDeck.logger.error(String(error)));
-});
+const queueContext = new QueueContext(
+  store,
+  sessionAppActivator,
+  () => {
+    saveState();
+    void refreshKeys().catch((error: unknown) => streamDeck.logger.error(String(error)));
+  },
+  undefined,
+  // フックが届かないOrcaのタスクは、最後の発言をOrcaから読む。失敗の理由も本文も記録しない。
+  async (session) =>
+    session.orcaSessionId
+      ? promptFromOrcaRead(
+        await orcaCommand(["agent", "read", session.orcaSessionId, "--limit", "6"]),
+        session.attentionReason ?? "input"
+      )
+      : undefined
+);
 const queueActions = createQueueActions(queueContext);
 
 for (const statusAction of statusActions) streamDeck.actions.registerAction(statusAction);

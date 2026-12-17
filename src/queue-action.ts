@@ -7,6 +7,7 @@ import {
   type WillDisappearEvent
 } from "@elgato/streamdeck";
 
+import { type AgentPrompt, PromptMemory } from "./agent-prompt";
 import { AttentionQueue, type QueueView } from "./attention-queue";
 import {
   renderSkipKey,
@@ -20,18 +21,43 @@ import { SESSION_LONG_PRESS_MS } from "./session-press";
 import type { SessionAppActivator } from "./session-app";
 import type { SessionStatus, StatusStore } from "./status";
 
+/** Orcaのタスクについて、応答を求める内容を読み出す。 */
+export type OrcaPromptReader = (session: SessionStatus) => Promise<AgentPrompt | undefined>;
+
 /** 確認待ちキュー型のアクションが共有するもの。 */
 export class QueueContext {
   readonly queue = new AttentionQueue();
+  readonly #reading = new Set<string>();
 
   constructor(
     readonly store: StatusStore,
     readonly activator: SessionAppActivator,
-    readonly onChange: () => void
+    readonly onChange: () => void,
+    readonly prompts = new PromptMemory(),
+    private readonly readOrcaPrompt?: OrcaPromptReader
   ) {}
 
   view(now = Date.now()): QueueView {
     return this.queue.view(this.store.activeSessions(now));
+  }
+
+  /**
+   * タスクの「応答を求める内容」。フックで届いたものが無いOrcaのタスクは、
+   * 表示するときに1回だけOrcaから読み、読み終わるまでは `undefined` を返す。
+   */
+  promptFor(session: SessionStatus | undefined): AgentPrompt | undefined {
+    if (!session) return undefined;
+    const prompt = this.prompts.get(session);
+    if (prompt || !this.readOrcaPrompt || !this.prompts.needsOrcaRead(session)) return prompt;
+    const key = `${session.sessionId}@${session.updatedAt}`;
+    if (this.#reading.has(key)) return undefined;
+    this.#reading.add(key);
+    void this.readOrcaPrompt(session)
+      .then((read) => this.prompts.setOrca(session, read))
+      // 読めなければ空の内容として覚え、同じ更新時刻のあいだは読み直さない。
+      .catch(() => this.prompts.setOrca(session, undefined))
+      .finally(() => this.#reading.delete(key));
+    return undefined;
   }
 }
 
@@ -67,7 +93,8 @@ abstract class QueueAction extends SingletonAction {
     const press = this.#pressed.get(ev.action.id);
     this.#pressed.delete(ev.action.id);
     if (!press) return;
-    const handled = await this.press(press.session, Date.now() - press.at >= SESSION_LONG_PRESS_MS);
+    const long = Date.now() - press.at >= SESSION_LONG_PRESS_MS;
+    const handled = await this.press(press.session, long);
     if (handled) await ev.action.showOk();
     else await ev.action.showAlert();
   }
@@ -103,7 +130,12 @@ abstract class QueueHeadAction extends QueueAction {
   protected render(view: QueueView, now: number): string {
     const head = view.queue[0];
     return renderTileQuadrant(
-      tileContent(head, { position: 1, total: view.queue.length, working: view.working.length }, now),
+      tileContent(
+        head,
+        { position: 1, total: view.queue.length, working: view.working.length },
+        now,
+        this.context.promptFor(head)
+      ),
       this.quadrant
     );
   }

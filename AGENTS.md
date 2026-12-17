@@ -56,6 +56,7 @@ macOS上のClaude CodeとCodexのタスクをStream Deck Neoへ表示し、ユ�
 - `src/session-press.ts`: タスクキーの短押し・長押し判定
 - `src/render.ts`: 概要・タスクキーのSVG
 - `src/attention-queue.ts`: 確認待ちキューの並び順と後回し
+- `src/agent-prompt.ts`: エージェントが応答を求めている内容(許可・質問・返信の抜粋)。メモリ上だけに置き、保存・ログ出力しない
 - `src/queue-action.ts` / `src/queue-render.ts`: 確認待ちキュー型のキーとSVG(2×2のタイルを含む)
 - `src/codex-task-monitor.ts`: Codexローカルタスクの監視
 - `src/claude-task-name.ts`: Claudeローカルタイトルの解決
